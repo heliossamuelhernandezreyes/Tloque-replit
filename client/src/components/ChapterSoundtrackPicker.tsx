@@ -13,7 +13,7 @@ export default function ChapterSoundtrackPicker({ bookId, chapterIndex, accent }
 }) {
   const queryClient = useQueryClient()
   const { t, settings } = useSettings()
-  const music = useMusic()
+  const music = useMusic(true)
   const [previewId, setPreviewId] = useState<number | null>(null)
   const { data: catalog } = useQuery<{ assets: Asset[] }>({
     queryKey: ["/api/audio/assets"],

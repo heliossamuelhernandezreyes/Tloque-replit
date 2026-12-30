@@ -1,3 +1,4 @@
+import { AUDIO_CONTRACT_VERSION } from "./audio-version"
 import { z } from "zod"
 import {
   DEFAULT_TLOQUE_SCORE_V2, TLOQUE_SCORE_COMPILER_V2, compileTloqueScoreV2,
@@ -9,7 +10,7 @@ export {
   type LinearScoreControlV2, type LinearScorePlanV2, type LinearScoreRecipeV2, type LinearScoreTrackV2,
 } from "./tloque-score-v2"
 
-export const AUDIO_CONTRACT_VERSION = "tloque-audio-2026-08-v2" as const
+export { AUDIO_CONTRACT_VERSION }
 export const TLOQUE_SCORE_COMPILER_V1 = "tloque-score-compiler-v1" as const
 export const TLOQUE_SCORE_COMPILER_VERSION = TLOQUE_SCORE_COMPILER_V2
 

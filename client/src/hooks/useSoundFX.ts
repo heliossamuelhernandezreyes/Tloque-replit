@@ -2,7 +2,7 @@
 // Funciona en todos los navegadores modernos, sin dependencias
 import { useEffect } from "react"
 import type { UiSoundEventKey } from "@shared/audio"
-import { soundFXEngine, type PreviewableSoundAsset } from "@/audio/SoundFXEngine"
+import { soundFXEngine, type RecipeParser, type PreviewableSoundAsset } from "@/audio/SoundFXEngine"
 
 export type SoundType =
   | "orb_tap"        // tap suave en orbe central
@@ -383,13 +383,16 @@ function getAudioSettings(): { enabled: boolean; volume: number } {
   }
 }
 
-export function useSoundFX() {
-  useEffect(() => { void soundFXEngine.loadManifest() }, [])
+export function useSoundFX(parseRecipe?: RecipeParser) {
+  useEffect(() => {
+    if (getAudioSettings().enabled) void soundFXEngine.loadManifest()
+  }, [])
 
   function play(type: SoundType, genre?: string) {
     // Movimiento reducido y audio son preferencias independientes.
     const { enabled, volume } = getAudioSettings()
     if (!enabled) return
+    void soundFXEngine.loadManifest()
     // La Fonoteca publicada tiene prioridad. El sintetizador histórico queda
     // como fallback offline o durante una migración aún no aplicada.
     if (soundFXEngine.play(eventKeyFor(type, genre), volume)) return
@@ -417,7 +420,7 @@ export function useSoundFX() {
 
   function preview(asset: PreviewableSoundAsset) {
     const { enabled, volume } = getAudioSettings()
-    return enabled && soundFXEngine.preview(asset, volume)
+    return enabled && !!parseRecipe && soundFXEngine.preview(asset, volume, parseRecipe)
   }
 
   return {

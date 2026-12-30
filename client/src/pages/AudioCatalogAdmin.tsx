@@ -10,7 +10,7 @@ import { useAuth } from "@/hooks/useAuth"
 import { useMusic } from "@/audio/MusicProvider"
 import { useSoundFX } from "@/hooks/useSoundFX"
 import {
-  DEFAULT_PROCEDURAL_RECIPE, DEFAULT_UI_SOUND_RECIPE,
+  DEFAULT_PROCEDURAL_RECIPE, DEFAULT_UI_SOUND_RECIPE, uiSoundRecipeFor,
   anyLinearScoreRecipeSchema, proceduralRecipeSchema, uiSoundRecipeSchema,
   type LinearScoreRecipe, type ProceduralRecipe,
   type UiSoundEventKey, type UiSoundRecipe,
@@ -152,8 +152,8 @@ function moduleIdFor(name: string) {
 
 export default function AudioCatalogAdmin() {
   const { isAdmin, isLoading: authLoading } = useAuth()
-  const music = useMusic()
-  const sound = useSoundFX()
+  const music = useMusic(true)
+  const sound = useSoundFX(uiSoundRecipeFor)
   const [, setLocation] = useLocation()
   const queryClient = useQueryClient()
   const [tab, setTab] = useState<StudioTab>("library")

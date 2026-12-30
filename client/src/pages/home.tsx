@@ -8,7 +8,7 @@ import { useLocation } from "wouter"
 import { Layout } from "../components/layout"
 import { BookCard } from "../components/book-card"
 import useEmblaCarousel from "embla-carousel-react"
-import { motion, AnimatePresence } from "framer-motion"
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion"
 import { Edit3, Trash2, BookOpen, ChevronLeft, ChevronRight } from "lucide-react"
 import { carouselPose } from "@shared/visual-experience"
 import { coverFor } from "@/lib/covers"
@@ -171,6 +171,14 @@ export default function Home() {
   const { activeGenre, lobbyFilter, cfg, isFiltered } = useGenre()
   const { t, settings } = useSettings()
   const [, setLocation] = useLocation()
+  const systemReduced = useReducedMotion()
+  const pauseRotation = !!systemReduced || settings.reduceMotion
+  const [foreground, setForeground] = useState(() => !document.hidden)
+  useEffect(() => {
+    const sync = () => setForeground(!document.hidden)
+    document.addEventListener("visibilitychange", sync)
+    return () => document.removeEventListener("visibilitychange", sync)
+  }, [])
   const [spotlightPaused, setSpotlightPaused] = useState(false)
   const [spotlightInteracting, setSpotlightInteracting] = useState(false)
 
@@ -248,7 +256,7 @@ export default function Home() {
 
   // ── SPOTLIGHT ROTATIVO ───────────────────────────────
   useEffect(() => {
-    if (!spotlightPool.length || spotlightPaused || spotlightInteracting || settings.reduceMotion) return
+    if (!foreground || spotlightPool.length < 2 || spotlightPaused || spotlightInteracting || pauseRotation) return
     let swap: ReturnType<typeof setTimeout> | undefined
     const interval = setInterval(() => {
       setSpotlightVisible(false)
@@ -264,7 +272,7 @@ export default function Home() {
       }, 400)
     }, 7000)
     return () => { clearInterval(interval); if (swap) clearTimeout(swap); setSpotlightVisible(true) }
-  }, [spotlightPool.length, activeGenre, spotlightPaused, spotlightInteracting, settings.reduceMotion])
+  }, [spotlightPool.length, activeGenre, spotlightPaused, spotlightInteracting, pauseRotation, foreground])
 
   useEffect(() => {
     setSpotlightIndex(Math.floor(Math.random() * Math.max(1, 8)))
@@ -341,7 +349,7 @@ export default function Home() {
         </AnimatePresence>
 
         {spotlightBook && <div className="mx-4 flex items-center justify-between text-sm text-zinc-300 sm:mx-6">
-          <span>Descubrir lecturas</span><button className="min-h-11 rounded-lg border border-white/25 px-3" aria-pressed={spotlightPaused || settings.reduceMotion} disabled={settings.reduceMotion} onClick={() => setSpotlightPaused(value => !value)}>{spotlightPaused || settings.reduceMotion ? "Rotación pausada" : "Pausar rotación"}</button>
+          <span>Descubrir lecturas</span><button className="min-h-11 rounded-lg border border-white/25 px-3" aria-pressed={spotlightPaused || pauseRotation} disabled={pauseRotation} onClick={() => setSpotlightPaused(value => !value)}>{spotlightPaused || pauseRotation ? "Rotación pausada" : "Pausar rotación"}</button>
         </div>}
         {/* ── SPOTLIGHT ── */}
         {spotlightBook && (
@@ -691,7 +699,7 @@ function Carousel({
   const { t, settings } = useSettings()
   const [canPrevious, setCanPrevious] = useState(false)
   const [canNext, setCanNext] = useState(false)
-  const presentations = useRef<Array<{ body: HTMLElement | null; light: HTMLElement | null }>>([])
+  const presentations = useRef<Array<{ body: HTMLElement | null; light: HTMLElement | null; distance?: number; reduced?: boolean }>>([])
 
   // Carrusel verdaderamente infinito: si hay pocos libros, duplicamos el
   // catálogo para que Embla siempre tenga tarjetas de sobra y el giro sea
@@ -721,27 +729,26 @@ function Carousel({
     const snaps          = emblaApi.scrollSnapList()
     const factor         = Math.max(1, snaps.length - 1)
 
-    const diffs = snaps.map((snap, index) => {
-      let diff = snap - scrollProgress
-      if (engine.options.loop) {
-        engine.slideLooper.loopPoints.forEach((loopItem: any) => {
-          const target = loopItem.target()
-          if (index === loopItem.index && target !== 0) {
-            const sign = Math.sign(target)
-            if (sign === -1) diff = snap - (1 + scrollProgress)
-            if (sign ===  1) diff = snap + (1 - scrollProgress)
-          }
-        })
+    // Each loop correction belongs to just one slide.
+    const corrections = new Map<number, number>()
+    if (engine.options.loop) {
+      for (const point of engine.slideLooper.loopPoints) {
+        corrections.set(point.index, Math.sign(point.target()))
       }
-      return diff * factor
-    })
+    }
 
     // Embla owns the OUTER transform for loop corrections. Only style a child.
     const reduced = settings.reduceMotion || window.matchMedia("(prefers-reduced-motion: reduce)").matches
     for (let i = 0; i < presentations.current.length; i++) {
-      const offset   = diffs[i] ?? 0
+      const offset = ((snaps[i] ?? scrollProgress) - scrollProgress + (corrections.get(i) ?? 0)) * factor
+      const view = presentations.current[i]
+      // carouselPose saturates beyond four slides. Skip identical DOM writes.
+      const distance = Math.min(4, Math.abs(offset))
+      if (view.distance === distance && view.reduced === reduced) continue
+      view.distance = distance
+      view.reduced = reduced
       const pose = carouselPose(offset, reduced)
-      const { body: node, light } = presentations.current[i]
+      const { body: node, light } = view
       if (!node) continue
       node.style.transform =
         `perspective(1000px) translateY(${-pose.lift}px) rotateY(${pose.rotate}deg) scale(${pose.scale})`

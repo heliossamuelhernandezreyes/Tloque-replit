@@ -1,5 +1,5 @@
 import { accountStorage as localStorage } from "@/lib/account-context"
-import { useState, useRef, useEffect, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react"
+import { lazy, Suspense, useState, useRef, useEffect, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react"
 import { createPortal } from "react-dom"
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion"
 import { useLocation } from "wouter"
@@ -9,9 +9,10 @@ import { useGenre } from "@/context/GenreContext"
 import { useSettings } from "@/context/SettingsContext"
 import VisualSlot, { useVisualEngine } from "@/visual/VisualEngine"
 import { useSoundFX } from "@/hooks/useSoundFX"
-import ConfigPanel from "./ConfigPanel"
-import PulsoPanel  from "./PulsoPanel"
-import { queryClient } from "@/lib/queryClient"
+import { useBooks } from "@/hooks/use-books"
+
+const ConfigPanel = lazy(() => import("./ConfigPanel"))
+const PulsoPanel = lazy(() => import("./PulsoPanel"))
 
 function storedList(key: string): any[] {
   try {
@@ -329,6 +330,7 @@ export default function OrbSystem() {
   const { play } = useSoundFX()
 
   const [searchMode,      setSearchMode]      = useState(false)
+  const { data: catalog } = useBooks("", searchMode)
   const [query,           setQuery]           = useState("")
   const [suggestions,     setSuggestions]     = useState<BookSuggestion[]>([])
   const [showSuggestions, setShowSuggestions] = useState(false)
@@ -378,9 +380,8 @@ export default function OrbSystem() {
     if (!q || q.length < 2) { setSuggestions([]); setShowSuggestions(false); return }
     const authored = storedList("novareads_authored")
     const saved    = storedList("novareads_saved")
-    const catalog  = queryClient.getQueryData<any[]>(["/api/books"]) || []
     const seenIds  = new Set<string>()
-    const allLocal = [...authored, ...saved, ...catalog].filter((b: any) => {
+    const allLocal = [...authored, ...saved, ...(catalog ?? [])].filter((b: any) => {
       const key = String(b.id)
       if (seenIds.has(key)) return false
       seenIds.add(key); return true
@@ -393,7 +394,7 @@ export default function OrbSystem() {
       ).slice(0, 5)
     setSuggestions(results)
     setShowSuggestions(results.length > 0)
-  }, [query])
+  }, [query, catalog])
 
   function triggerLabel() {
     if (labelTimer.current) clearTimeout(labelTimer.current)
@@ -455,8 +456,7 @@ export default function OrbSystem() {
   function goToRandomBook() {
     const authored = storedList("novareads_authored")
     const saved    = storedList("novareads_saved")
-    const apiCache = queryClient.getQueryData<any[]>(["/api/books"]) || []
-    const all      = [...authored, ...saved, ...apiCache]
+    const all      = [...authored, ...saved, ...(catalog ?? [])]
     const seen     = new Set<string>()
     const unique   = all.filter((b: any) => {
       const k = String(b.id); if (seen.has(k)) return false; seen.add(k); return true
@@ -853,8 +853,10 @@ export default function OrbSystem() {
     </div>
 
     {/* ── PANELES ── */}
-    <ConfigPanel open={showConfig} onClose={() => setShowConfig(false)} />
-    <PulsoPanel  open={showPulso}  onClose={() => setShowPulso(false)}  />
+    <Suspense fallback={null}>
+      {showConfig && <ConfigPanel open onClose={() => setShowConfig(false)} />}
+      {showPulso && <PulsoPanel open onClose={() => setShowPulso(false)} />}
+    </Suspense>
     </>
   )
 }

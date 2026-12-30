@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react"
+import { useReducedMotion } from "framer-motion"
 import { useGenre } from "@/context/GenreContext"
 import { useSettings } from "@/context/SettingsContext"
 
@@ -39,6 +40,9 @@ export default function CosmicBackground() {
   const { cfg }      = useGenre()
   const { settings } = useSettings()
 
+  const systemReduced = useReducedMotion()
+  const paused = !!systemReduced || settings.reduceMotion || settings.cosmicIntensity <= 0
+
   // Actualizar color objetivo cuando cambia el género
   useEffect(() => {
     stateRef.current.targetColor = hexToRgb(cfg.particle)
@@ -78,27 +82,30 @@ export default function CosmicBackground() {
       canvasEl.height = window.innerHeight
     }
 
+    if (paused) {
+      context.clearRect(0, 0, canvasEl.width, canvasEl.height)
+      return
+    }
     resize()
     window.addEventListener("resize", resize)
-
-    // En reducción de movimiento dejamos un fondo estable. No mantenemos un
-    // requestAnimationFrame vacío consumiendo batería.
-    if (settings.reduceMotion) {
-      context.clearRect(0, 0, canvasEl.width, canvasEl.height)
-      return () => window.removeEventListener("resize", resize)
-    }
 
     // Inicializar partículas ya en movimiento
     state.particles = Array.from({ length: 55 }, () => createParticle(true))
 
-    let frame = 0
-
-    function tick() {
-      frame++
+    // Ambient particles have their own budget, independent of display refresh.
+    const frameMs = 1000 / 30
+    let nextFrame = 0
+    let previous = 0
+    function tick(now: number) {
+      state.animId = requestAnimationFrame(tick)
+      if (now + 0.5 < nextFrame) return
+      const step = previous === 0 ? 1 : Math.min(4, (now - previous) * 0.06)
+      nextFrame = Math.max(now, nextFrame) + frameMs
+      previous = now
 
       // Interpolación de color (transición suave al cambiar género)
       if (state.colorT < 1) {
-        state.colorT = Math.min(1, state.colorT + 0.008)
+        state.colorT = Math.min(1, state.colorT + 0.008 * step)
         state.currentColor = [
           lerp(state.currentColor[0], state.targetColor[0], state.colorT),
           lerp(state.currentColor[1], state.targetColor[1], state.colorT),
@@ -112,13 +119,13 @@ export default function CosmicBackground() {
 
       for (const p of state.particles) {
         // Mover hacia abajo
-        p.y += p.speed
+        p.y += p.speed * step
 
         // Fade in al entrar
-        if (p.opacity < p.maxOp) p.opacity = Math.min(p.maxOp, p.opacity + 0.004)
+        if (p.opacity < p.maxOp) p.opacity = Math.min(p.maxOp, p.opacity + 0.004 * step)
         // Fade out al salir
         if (p.y > canvasEl.height * 0.85) {
-          p.opacity = Math.max(0, p.opacity - 0.006)
+          p.opacity = Math.max(0, p.opacity - 0.006 * step)
         }
         // Resetear cuando sale
         if (p.y > canvasEl.height + 10) {
@@ -136,11 +143,12 @@ export default function CosmicBackground() {
         context.fillStyle = `rgba(${Math.round(r)},${Math.round(g)},${Math.round(b)},${drawOp})`
         context.fill()
       }
-      state.animId = requestAnimationFrame(tick)
     }
 
     function start() {
-      if (!state.animId && document.visibilityState !== "hidden") tick()
+      if (state.animId || document.visibilityState === "hidden") return
+      previous = nextFrame = 0
+      state.animId = requestAnimationFrame(tick)
     }
     function stop() {
       if (state.animId) cancelAnimationFrame(state.animId)
@@ -159,7 +167,7 @@ export default function CosmicBackground() {
       document.removeEventListener("visibilitychange", onVisibility)
       window.removeEventListener("resize", resize)
     }
-  }, [settings.reduceMotion]) // El color se maneja en stateRef; el presupuesto de movimiento sí reinicia el loop.
+  }, [paused]) // El color se maneja en stateRef; el presupuesto de movimiento sí reinicia el loop.
 
   return (
     <canvas

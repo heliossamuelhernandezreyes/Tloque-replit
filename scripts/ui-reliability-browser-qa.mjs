@@ -22,7 +22,7 @@ const firstWork = { ...work, id: 601, title: "La obra más reciente", author: pu
 const olderWork = { ...firstWork, id: 602, title: "Una obra anterior" }
 const errors = []
 async function setup() {
-  const state = { signedIn: true, failDelete: false, failInbox: false, catalogError: 0, bookDelay: 0, order: "pending", searches: [], cloud: [], claims: [], oauth: [], showCards: false, cardBuys: [], walletStatus: "pending", walletBuys: [], profilePages: [], privateProfileRequests: [] }
+  const state = { catalogRequests: 0, readWork: work, signedIn: true, failDelete: false, failInbox: false, catalogError: 0, bookDelay: 0, order: "pending", searches: [], cloud: [], claims: [], oauth: [], showCards: false, cardBuys: [], walletStatus: "pending", walletBuys: [], profilePages: [], privateProfileRequests: [] }
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "es-MX", isMobile: true, hasTouch: true })
   context.setDefaultTimeout(20_000)
   await context.addInitScript(() => {
@@ -41,6 +41,7 @@ async function setup() {
       assert.ok(!url.href.includes("ABCD-EFGH"), "claim key must never reach OAuth URL")
       return route.fulfill({ status: 302, headers: { location: url.searchParams.get("returnTo") || "/" } })
     } else if (url.pathname === "/api/books") {
+      state.catalogRequests++
       const query = url.searchParams.get("search"); if (query) state.searches.push(query)
       if (state.catalogError) return route.fulfill({ status: state.catalogError, json: { message: "Catálogo de prueba no disponible" } })
       data = query ? [{ ...work, id: query === "alpha" ? 456 : 789, authorId: 600, title: query === "alpha" ? "Alpha" : "Beta" }] : [work]
@@ -68,7 +69,7 @@ async function setup() {
     } else if (url.pathname === "/api/books/123") {
       if (method === "DELETE") return route.fulfill({ status: state.failDelete ? 500 : 204, ...(state.failDelete ? { json: { message: "Fallo de prueba" } } : {}) })
       if (state.bookDelay) await new Promise(r => setTimeout(r, state.bookDelay))
-      data = work
+      data = state.readWork
     } else if (url.pathname.endsWith("/comments")) data = { commentsEnabled: true, canModerate: false, comments: [] }
     else if (url.pathname === "/api/books/123/audio") data = { assignments: [] }
     else if (url.pathname.includes("/experience/")) data = { profile: null, musicBrain: null, audioLayers: [] }
@@ -204,6 +205,46 @@ try {
   await reader.page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Lectura")
   await reader.page.screenshot({ path: resolve(output, "reader-mobile.png") })
   await reader.context.close()
+  })
+
+  await scenario("narrow reader, 160 chapters, delayed recommendations", async () => {
+    const { page, context, state } = await setup()
+    await page.setViewportSize({ width: 320, height: 640 })
+    const chapters = Array.from({ length: 160 }, (_, i) => ({
+      title: i === 0 ? "Título".repeat(16) : `Parte ${i + 1}`,
+      content: i === 0 ? "Párrafo de prueba.\n\n".repeat(2000) : `Sección ${i + 1}. ${chapter.repeat(2)}`,
+    }))
+    state.readWork = { ...work, chapters, chapterCount: chapters.length }
+    const loaded = []
+    page.on("request", request => loaded.push(new URL(request.url()).pathname))
+    await page.goto(origin + "/read/123/1")
+    const scroll = page.getByTestId("reader-scroll")
+    const chooser = page.getByTestId("reader-chapter")
+    await chooser.waitFor()
+    assert.equal(await chooser.locator("option").count(), 160)
+    assert.equal(await page.locator("[data-tloque-paragraph]").count(), 2000)
+    assert.equal(await scroll.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true)
+    assert.ok((await chooser.boundingBox()).height >= 44)
+    assert.equal(state.catalogRequests, 0)
+    assert.ok(!loaded.some(p => p.includes("/api/audio/ui-manifest") || p.includes("/HybridMusicEngine") || p.endsWith("/comments")))
+    await chooser.scrollIntoViewIfNeeded()
+    // A fresh jump must reset progress even if the previous article is still leaving.
+    await chooser.selectOption("159")
+    await page.getByText(/^Sección 160\./).first().waitFor()
+    await page.waitForFunction(() => location.pathname === "/read/123/160" &&
+      document.querySelector('[data-testid="reader-scroll"]').scrollTop === 0 &&
+      document.querySelector('[data-testid="reader-progress"]').style.width === "0%")
+    assert.equal(state.catalogRequests, 0)
+    const comments = page.waitForRequest(req => new URL(req.url()).pathname.endsWith("/comments") && new URL(req.url()).searchParams.get("chapter") === "159")
+    const catalog = page.waitForRequest(req => new URL(req.url()).pathname === "/api/books")
+    await chooser.scrollIntoViewIfNeeded()
+    await Promise.all([catalog, comments])
+    assert.equal(await scroll.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true)
+    await page.screenshot({ path: resolve(output, "reader-narrow.png") })
+    await chooser.selectOption("0")
+    await page.locator('[data-chapter-key="123:0"] [data-tloque-paragraph]').first().waitFor()
+    await page.waitForFunction(() => location.pathname === "/read/123/1")
+    await context.close()
   })
 
   await scenario("order confirmation follows server state", async () => {

@@ -1,7 +1,7 @@
-import {
-  AUDIO_CONTRACT_VERSION, uiSoundRecipeFor,
-  type UiSoundEventKey, type UiSoundManifest, type UiSoundManifestBinding, type UiSoundRecipe,
-} from "@shared/audio"
+import { AUDIO_CONTRACT_VERSION } from "@shared/audio-version"
+import type { UiSoundEventKey, UiSoundManifest, UiSoundManifestBinding, UiSoundRecipe } from "@shared/audio"
+
+export type RecipeParser = (value: unknown) => UiSoundRecipe
 
 export interface PreviewableSoundAsset {
   id: number
@@ -18,21 +18,25 @@ export class SoundFXEngine {
   private streams = new Map<number, HTMLAudioElement>()
   private lastPlayed = new Map<UiSoundEventKey, number>()
   private loading: Promise<void> | null = null
+  private loadedAt = 0
 
   loadManifest(force = false): Promise<void> {
-    if (this.loading && !force) return this.loading
+    if (this.loading) return this.loading
+    if (!force && this.loadedAt && Date.now() - this.loadedAt < 300_000) return Promise.resolve()
     this.loading = fetch("/api/audio/ui-manifest", { credentials: "include" })
       .then(async response => {
         if (!response.ok) throw new Error(`manifest ${response.status}`)
         const manifest = await response.json() as UiSoundManifest
         if (manifest.version !== AUDIO_CONTRACT_VERSION || !Array.isArray(manifest.bindings)) return
+        this.loadedAt = Date.now()
         this.bindings = new Map(manifest.bindings.map(binding => [binding.eventKey, binding]))
         for (const binding of manifest.bindings) {
           if (binding.asset.sourceType !== "stream" || !binding.asset.url || this.streams.has(binding.asset.id)) continue
-          const audio = new Audio(binding.asset.url)
-          audio.preload = "auto"
+          const audio = new Audio()
+          audio.preload = "none"
           audio.crossOrigin = "anonymous"
           audio.setAttribute("playsinline", "")
+          audio.src = binding.asset.url
           this.streams.set(binding.asset.id, audio)
         }
       })
@@ -56,13 +60,13 @@ export class SoundFXEngine {
     return this.playRecipe(binding.asset.recipe, volume)
   }
 
-  preview(asset: PreviewableSoundAsset, volume = 0.65): boolean {
+  preview(asset: PreviewableSoundAsset, volume: number, parseRecipe: RecipeParser): boolean {
     if (asset.sourceType === "stream" && asset.url) {
       this.playStream(asset.id, asset.url, volume)
       return true
     }
     if (asset.sourceType !== "sfx") return false
-    try { return this.playRecipe(uiSoundRecipeFor(asset.recipe), volume) } catch { return false }
+    try { return this.playRecipe(parseRecipe(asset.recipe), volume) } catch { return false }
   }
 
   private playStream(assetId: number, url: string, volume: number) {

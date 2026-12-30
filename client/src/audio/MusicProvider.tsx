@@ -8,7 +8,10 @@ type HybridMusicEngine = import("./HybridMusicEngine").HybridMusicEngine
 let hybridEngineModule: Promise<typeof import("./HybridMusicEngine")> | null = null
 
 function loadHybridEngine() {
-  hybridEngineModule ||= import("./HybridMusicEngine")
+  hybridEngineModule ||= import("./HybridMusicEngine").catch(error => {
+    hybridEngineModule = null
+    throw error
+  })
   return hybridEngineModule
 }
 
@@ -59,20 +62,6 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     engine.setNarrativeDirection(direction.intensity, direction.silence, direction.seconds, direction.regionId)
     engineRef.current = engine
     return engine
-  }, [])
-
-  // Descarga el código pesado después del arranque, pero no construye ningún
-  // AudioContext. La creación y reproducción siguen ocurriendo bajo el gesto
-  // explícito del lector.
-  useEffect(() => {
-    const preload = () => { void loadHybridEngine().catch(() => undefined) }
-    const idleWindow = window as any
-    if (typeof idleWindow.requestIdleCallback === "function") {
-      const id = idleWindow.requestIdleCallback(preload, { timeout: 4_000 })
-      return () => idleWindow.cancelIdleCallback(id)
-    }
-    const id = globalThis.setTimeout(preload, 1_500)
-    return () => globalThis.clearTimeout(id)
   }, [])
 
   useEffect(() => {
@@ -161,7 +150,24 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   )
 }
 
-export function useMusic() {
+// Only surfaces offering music playback prepare the engine. Loading the
+// module does not create an AudioContext or initiate playback.
+export function useMusic(preparePlayback = false) {
+  const { settings } = useSettings()
+  useEffect(() => {
+    if (!preparePlayback || !settings.musicEnabled || hybridEngineModule) return
+    if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return
+    const preload = () => {
+      if (!document.hidden) void loadHybridEngine().catch(() => undefined)
+    }
+    const idleWindow = window as any
+    if (typeof idleWindow.requestIdleCallback === "function") {
+      const id = idleWindow.requestIdleCallback(preload, { timeout: 4_000 })
+      return () => idleWindow.cancelIdleCallback(id)
+    }
+    const id = globalThis.setTimeout(preload, 1_500)
+    return () => globalThis.clearTimeout(id)
+  }, [preparePlayback, settings.musicEnabled])
   const value = useContext(MusicContext)
   if (!value) throw new Error("useMusic debe usarse dentro de MusicProvider")
   return value

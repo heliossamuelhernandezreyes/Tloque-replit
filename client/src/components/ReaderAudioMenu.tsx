@@ -55,7 +55,7 @@ export default function ReaderAudioMenu({
     hybrid: "hybrid" in text ? text.hybrid : copy.es.hybrid,
     synth: "synth" in text ? text.synth : copy.es.synth,
   }
-  const music = useMusic()
+  const music = useMusic(!!(soundtrack || musicBrain))
   const preferenceKey = `tloque_audio_preference_${bookId}`
   const [preference, setPreference] = useState<Preference>(() => {
     const stored = localStorage.getItem(preferenceKey)
@@ -159,7 +159,7 @@ export default function ReaderAudioMenu({
   return (
     <Drawer open={open} onOpenChange={setOpen} shouldScaleBackground={false}>
       <DrawerTrigger asChild>
-        <button className="p-2 transition-colors" style={{ color: active ? accent : iconColor }} title={selected} aria-label={text.title}>
+        <button className="grid min-h-11 min-w-11 place-items-center p-2 transition-colors" style={{ color: active ? accent : iconColor }} title={selected} aria-label={text.title}>
           <Headphones className="h-4 w-4" />
         </button>
       </DrawerTrigger>

@@ -1,6 +1,6 @@
-export const FIRST_BOOT_MIN_MS = 900
-export const RETURNING_BOOT_MIN_MS = 240
-export const BOOT_EXIT_MS = 520
+export const FIRST_BOOT_MIN_MS = 350
+export const RETURNING_BOOT_MIN_MS = 0
+export const BOOT_EXIT_MS = 150
 export const SLOW_BOOT_MS = 4_000
 
 const SHELL_EXACT_ROUTES = new Set([
@@ -37,4 +37,12 @@ export function usesExperienceShell(location: string): boolean {
 
 export function minimumBootDuration(hasBootedThisSession: boolean): number {
   return hasBootedThisSession ? RETURNING_BOOT_MIN_MS : FIRST_BOOT_MIN_MS
+}
+
+// Both timers share a deadline measured from navigation start. A slow session
+// check must never be followed by an extra, unconditional splash animation.
+export function bootDelays(elapsed: number, returning: boolean, motionReduced: boolean, path: string) {
+  const remaining = motionReduced || normalizeAppPath(path) !== "/"
+    ? 0 : Math.max(0, minimumBootDuration(returning) - elapsed)
+  return { wait: remaining, exit: remaining > 0 ? BOOT_EXIT_MS : 0 }
 }

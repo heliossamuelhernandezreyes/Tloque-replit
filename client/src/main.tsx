@@ -42,6 +42,10 @@ function BootFailure() {
   )
 }
 
+// The reader can paint with system fonts when the external stylesheet is slow.
+const readingFonts = document.querySelector<HTMLLinkElement>("#reading-fonts")
+if (readingFonts) readingFonts.media = "all"
+
 const rootElement = document.getElementById("root")
 if (!rootElement) throw new Error("No se encontró el contenedor principal")
 const root = createRoot(rootElement)

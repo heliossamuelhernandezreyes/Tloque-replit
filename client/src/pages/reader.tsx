@@ -6,23 +6,22 @@ import { useParams, useLocation } from "wouter"
 import { useBook, useBooks } from "@/hooks/use-books"
 import { Loader2, ArrowLeft, Bookmark, BookmarkCheck, Pencil,
          ChevronLeft, ChevronRight, Volume2, VolumeX, BookOpen } from "lucide-react"
-import { useState, useEffect, useRef, useCallback, useMemo } from "react"
+import { Component, lazy, Suspense, type ReactNode, memo, useState, useEffect, useRef, useCallback, useMemo } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useToast } from "@/hooks/use-toast"
 import { motion, AnimatePresence } from "framer-motion"
 import { genreConfigFor } from "@/context/GenreContext"
 import { useSoundFX } from "@/hooks/useSoundFX"
-import CommentsSection from "@/components/CommentsSection"
 import SupportInvite from "@/components/SupportInvite"
 import AudiobookChapterControl from "@/components/AudiobookChapterControl"
 import { pushStreak, pushProgress, pushSaveBook, pushUnsaveBook } from "@/lib/sync"
 import { slimBook, saveOfflineContent, removeOfflineContent, getOfflineContent, OfflinePermissionError } from "@/lib/offline"
 import { useAuth } from "@/hooks/useAuth"
 import { useMusic } from "@/audio/MusicProvider"
-import ReaderAudioMenu from "@/components/ReaderAudioMenu"
 import type { ChapterAudioAssignment } from "@/audio/catalog"
 import { useReadingAttention } from "@/narrative/useReadingAttention"
-import { narrativeParagraphsFor, resolveNarrativeRegion, type ExperienceProfileV1, type NarrativeRuntimeState } from "@shared/narrative"
+import type { ExperienceProfileV1, NarrativeRuntimeState } from "@shared/narrative"
+import { narrativeParagraphsFor, resolveNarrativeRegion } from "@shared/narrative-reader"
 import type { MusicBrainAudioLayer, MusicBrainScoreV1 } from "@shared/music-brain"
 import { FREE_SAVE_LIMIT, countsTowardLimit, countLimitedSaved } from "@/lib/library"
 import {
@@ -66,6 +65,41 @@ function storedChapter(key: string): number {
   return Number.isSafeInteger(value) && value >= 0 ? value : 0
 }
 
+const CommentsSection = lazy(() => import("@/components/CommentsSection"))
+const ReaderAudioMenu = lazy(() => import("@/components/ReaderAudioMenu"))
+
+// Optional chunks may be absent from the offline cache. A failed download
+// should leave the book, navigation and saved position usable.
+class OptionalPanel extends Component<{ children: ReactNode; label: string }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  render() {
+    if (this.state.failed) return <span role="status" className="max-w-16 text-xs">{this.props.label}</span>
+    return <Suspense fallback={null}>{this.props.children}</Suspense>
+  }
+}
+
+function storedBooks(key: string): any[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) || "[]")
+    return Array.isArray(value) ? value.filter(item => item?.id != null) : []
+  } catch { return [] }
+}
+
+const ChapterText = memo(function ChapterText({ text }: { text: string }) {
+  return <>{narrativeParagraphsFor(text).map((paragraph, index) => (
+    <p key={index} data-tloque-paragraph={index} className="whitespace-pre-wrap mb-[1em] last:mb-0">
+      {paragraph}
+    </p>
+  ))}</>
+})
+
+const ChapterOptions = memo(function ChapterOptions({ chapters }: { chapters: { title?: string }[] }) {
+  return <>{chapters.map((chapter, index) => (
+    <option key={index} value={index}>{index + 1}{chapter.title ? ` · ${chapter.title}` : ""}</option>
+  ))}</>
+})
+
 export default function Reader() {
   const { bookId } = useParams<{ bookId: string }>()
   return <ReaderForBook key={bookId} />
@@ -81,7 +115,6 @@ function ReaderForBook() {
 
   const numericBookId = /^\d+$/.test(String(bookId)) ? Number(bookId) : null
   const { data: apiBook, isLoading: apiLoading, isError: bookError, refetch: retryBook } = useBook(numericBookId as number)
-  const { data: allBooks } = useBooks()
   const [localBook,     setLocalBook]     = useState<any>(null)
   const matchingLocalBook = localBook && String(localBook.id) === String(bookId) ? localBook : null
   const book = apiBook || (numericBookId === null || apiBook !== null ? matchingLocalBook : null)
@@ -106,13 +139,26 @@ function ReaderForBook() {
   const dictRequestRef = useRef<AbortController | null>(null)
   const [showReadingSettings, setShowReadingSettings] = useState(false)
   const [headerVisible, setHeaderVisible] = useState(true)
-  const [readProgress,  setReadProgress]  = useState(0)
-  const [transitioning, setTransitioning] = useState(false)
+  const headerShown = useRef(true)
+  const showHeader = useCallback((visible: boolean) => {
+    if (visible === headerShown.current) return
+    headerShown.current = visible
+    setHeaderVisible(visible)
+  }, [])
+  const [nearEnd, setNearEnd] = useState<number | null>(null)
+  const showFooter = nearEnd === activeChapter && availableChapterCount > 0
+  const ending = showFooter && activeChapter === availableChapterCount - 1
+  const { data: allBooks } = useBooks("", ending)
+  const totalWords = useMemo(() => {
+    if (!ending) return 0
+    const count = (text?: string) => text?.match(/\S+/g)?.length ?? 0
+    return book.chapters?.reduce((n: number, ch: { content?: string }) => n + count(ch.content), 0) || count(book.content)
+  }, [book, ending])
 
   const { data: soundtrackData } = useQuery<{ assignments: ChapterAudioAssignment[] }>({
     queryKey: ["/api/books/audio", numericBookId],
-    queryFn: async () => {
-      const res = await fetch(`/api/books/${numericBookId}/audio`, { credentials: "include" })
+    queryFn: async ({ signal }) => {
+      const res = await fetch(`/api/books/${numericBookId}/audio`, { credentials: "include", signal })
       if (!res.ok) return { assignments: [] }
       return res.json()
     },
@@ -122,13 +168,14 @@ function ReaderForBook() {
 
   const { data: experienceData } = useQuery<{ profile: ExperienceProfileV1 | null; musicBrain: MusicBrainScoreV1 | null; audioLayers: MusicBrainAudioLayer[] }>({
     queryKey: ["/api/books", numericBookId, "experience", activeChapter, book?.revision, book?.acquiredEditionId],
-    queryFn: async () => {
-      const response = await fetch(`/api/books/${numericBookId}/experience/${activeChapter}?revision=${book?.revision ?? 0}`, { credentials: "include" })
+    queryFn: async ({ signal }) => {
+      const response = await fetch(`/api/books/${numericBookId}/experience/${activeChapter}?revision=${book?.revision ?? 0}`, { credentials: "include", signal })
       return response.ok ? response.json() : { profile: null, musicBrain: null, audioLayers: [] }
     },
     enabled: numericBookId !== null && !!book?.revision,
   })
-  const { containerRef: directedTextRef, attention } = useReadingAttention(`${numericBookId ?? bookId}:${activeChapter}`)
+  const chapterKey = `${bookId}:${activeChapter}`
+  const { containerRef: directedTextRef, attention } = useReadingAttention(chapterKey, !!experienceData?.profile)
   const narrativeState = useRef<NarrativeRuntimeState>({ activeRegionId: null, lastProgress: 0 })
 
   useEffect(() => {
@@ -189,9 +236,9 @@ function ReaderForBook() {
     if (!bookId) return
     let active = true
     setLocalBook(null); setIsMine(false); setIsSaved(false)
-    const authored = JSON.parse(localStorage.getItem("novareads_authored") || "[]")
-    const drafts   = JSON.parse(localStorage.getItem("novareads_drafts")   || "[]")
-    const saved    = JSON.parse(localStorage.getItem("novareads_saved")    || "[]")
+    const authored = storedBooks("novareads_authored")
+    const drafts = storedBooks("novareads_drafts")
+    const saved = storedBooks("novareads_saved")
     const foundA   = authored.find((b: any) => String(b.id) === String(bookId))
     const foundD   = drafts.find((b: any)   => String(b.id) === String(bookId))
     const foundS   = saved.find((b: any)    => String(b.id) === String(bookId))
@@ -206,11 +253,11 @@ function ReaderForBook() {
           if (active && c && (c.chapters || c.content)) {
             setLocalBook({ ...foundS, chapters: c.chapters ?? undefined, content: c.content ?? undefined })
           }
-        })
+        }).catch(() => { /* Metadata remains usable if storage is unavailable. */ })
       }
     }
     return () => { active = false }
-  }, [bookId, apiBook])
+  }, [bookId])
 
   useEffect(() => {
     if (!bookId) return
@@ -327,28 +374,62 @@ function ReaderForBook() {
     }
   }, [settings.language])
 
-  const handleScroll = useCallback(() => {
-    const el = scrollRef.current
-    if (!el) return
-    const scrollY   = el.scrollTop
-    const maxScroll = el.scrollHeight - el.clientHeight
-    setReadProgress(maxScroll > 0 ? Math.min(100, (scrollY / maxScroll) * 100) : 0)
-    const delta = scrollY - lastScrollY.current
-    if (delta > 8  && scrollY > 80) setHeaderVisible(false)
-    if (delta < -8 || scrollY < 40) setHeaderVisible(true)
-    lastScrollY.current = scrollY
-  }, [])
+  const progressRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const [footerMarker, setFooterMarker] = useState<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!footerMarker || footerMarker.dataset.chapterKey !== chapterKey) return
+    if (typeof IntersectionObserver === "undefined") {
+      setNearEnd(activeChapter)
+      return
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        setNearEnd(activeChapter)
+        observer.disconnect()
+      }
+    }, { root: scrollRef.current, rootMargin: "0px 0px 800px" })
+    observer.observe(footerMarker)
+    return () => observer.disconnect()
+  }, [footerMarker, chapterKey, activeChapter])
 
+  // Keep high-frequency progress updates outside the React tree. Only the header
+  // changing visibility should re-render the controls during an ordinary scroll.
+  useEffect(() => {
+    const el = scrollRef.current
+    const bar = progressRef.current
+    if (!el || !bar) return
+    el.scrollTop = 0
+    bar.style.width = "0%"
+    lastScrollY.current = 0
+    showHeader(true)
+    let frame = 0
+    const update = () => {
+      frame = 0
+      const y = Math.max(0, el.scrollTop)
+      const max = el.scrollHeight - el.clientHeight
+      const delta = y - lastScrollY.current
+      if (y < 40 || delta < -8) showHeader(true)
+      else if (delta > 8 && y > 80) showHeader(false)
+      if (Math.abs(delta) > 8 || y === 0) lastScrollY.current = y
+      bar.style.width = `${max > 0 ? Math.min(100, y * 100 / max) : 0}%`
+    }
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(update) }
+    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : null
+    if (contentRef.current) resize?.observe(contentRef.current)
+    resize?.observe(el)
+    el.addEventListener("scroll", schedule, { passive: true })
+    return () => {
+      el.removeEventListener("scroll", schedule)
+      if (frame) cancelAnimationFrame(frame)
+      resize?.disconnect()
+    }
+  }, [activeChapter, !!book, showHeader])
 
   function changeChapter(newIndex: number) {
-    if (transitioning) return
-    setTransitioning(true)
+    if (newIndex === activeChapter || newIndex < 0 || newIndex >= availableChapterCount) return
     play("page_turn")
-    scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })
-    setTimeout(() => {
-      setChapterIndex(newIndex)
-      setTransitioning(false)
-    }, 320)
+    setChapterIndex(newIndex)
   }
 
   // ── WEB SPEECH API ───────────────────────────────────
@@ -434,7 +515,7 @@ function ReaderForBook() {
 
   // Sugerencias al terminar — mismo autor primero, luego mismo género
   const endSuggestions = useMemo(() => {
-    if (!book || !allBooks) return []
+    if (!ending || !book || !allBooks) return []
     const others = (allBooks as any[]).filter(b => String(b.id) !== String(bookId))
     const byAuthor = others.filter(b => b.author === book.author).slice(0, 2)
     const byGenre  = others
@@ -442,7 +523,7 @@ function ReaderForBook() {
       .sort(() => Math.random() - 0.5)
       .slice(0, 2 - byAuthor.length)
     return [...byAuthor, ...byGenre].slice(0, 3)
-  }, [book, allBooks, bookId])
+  }, [book, allBooks, bookId, ending])
   const isLoading = apiLoading && !book
   const gc        = genreConfigFor(book?.genre)
 
@@ -484,10 +565,9 @@ function ReaderForBook() {
   return (
     <div
       ref={scrollRef}
-      onScroll={handleScroll}
       data-testid="reader-scroll"
-      className="h-[100dvh] overflow-y-auto"
-      style={{ background: bgColor, scrollBehavior: "auto",
+      className="overflow-y-auto overscroll-contain [overflow-wrap:anywhere]"
+      style={{ height: "calc(100dvh - var(--tloque-top-inset, 0px))", background: bgColor, scrollBehavior: "auto",
                transition: "background 0.5s ease" }}
     >
       {/* ── CELEBRACIÓN DE HITO DE RACHA ── */}
@@ -556,24 +636,25 @@ function ReaderForBook() {
       {/* ── BARRA DE PROGRESO ── */}
       <div className="fixed top-0 left-0 right-0 z-[200] h-[2px]"
         style={{ background: "rgba(255,255,255,0.06)" }}>
-        <motion.div
+        <div ref={progressRef}
           className="h-full rounded-full"
           data-testid="reader-progress"
           style={{
-            width:      `${readProgress}%`,
+            width: "0%",
             background: `linear-gradient(to right, ${gc.glow}, ${gc.color})`,
             boxShadow:  `0 0 6px ${gc.glow}`,
           }}
-          transition={{ duration: 0.08 }}
         />
       </div>
 
       {/* ── HEADER ── */}
       <motion.div
-        animate={{ y: headerVisible ? 0 : -60 }}
+        animate={{ y: headerVisible ? "0%" : "-110%" }}
         transition={{ type: "spring", stiffness: 220, damping: 26 }}
-        className="fixed top-[calc(2px+env(safe-area-inset-top))] left-0 right-0 z-[150] flex flex-wrap items-center justify-between gap-1 px-4 py-3"
+        className="fixed left-0 right-0 z-[150] flex items-center justify-between gap-1 px-2 sm:px-4 py-3"
+        onFocusCapture={() => showHeader(true)}
         style={{
+          top: "calc(var(--tloque-top-inset, 0px) + 2px + env(safe-area-inset-top))",
           background:     headerBg,
           borderBottom:   "1px solid rgba(255,255,255,0.05)",
           backdropFilter: "blur(24px)",
@@ -589,24 +670,24 @@ function ReaderForBook() {
           <ArrowLeft className="w-4 h-4" />
         </button>
 
-        <div className="flex flex-col items-center min-w-0 px-2">
+        <div className="flex flex-1 flex-col items-center min-w-0 px-1">
           <p
-            className="text-xs tracking-[0.18em] uppercase font-sans truncate max-w-[140px]"
+            className="text-xs tracking-[0.18em] uppercase font-sans truncate max-w-full"
             style={{ color: gc.color + "99" }}
           >
             {hasChapters ? (cap.title || `${t("chapter")} ${activeChapter + 1}`) : book.title}
           </p>
           {hasChapters && (
-            <p className="text-xs font-sans mt-0.5 truncate max-w-[140px]"
+            <p className="text-xs font-sans mt-0.5 truncate max-w-full"
               style={{ color: headerText + "80" }}>
               {book.title}
             </p>
           )}
         </div>
 
-        <div className="flex max-w-full flex-wrap items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           <button className="min-h-11 min-w-11 rounded-lg border border-current/30 px-2 text-base" style={{ color: headerText }} aria-label={t("sectionReading")} onClick={() => setShowReadingSettings(true)}>Aa</button>
-          {(soundtrack || experienceData?.musicBrain || book?.spotifyLink) && <ReaderAudioMenu bookId={bookId || "book"} soundtrack={soundtrack} musicBrain={experienceData?.musicBrain ?? null} audioLayers={experienceData?.audioLayers ?? []} spotifyLink={book?.spotifyLink || ""} accent={gc.color} iconColor={headerText} />}
+          {(soundtrack || experienceData?.musicBrain || book?.spotifyLink) && <OptionalPanel label="Audio sin conexión"><ReaderAudioMenu bookId={bookId || "book"} soundtrack={soundtrack} musicBrain={experienceData?.musicBrain ?? null} audioLayers={experienceData?.audioLayers ?? []} spotifyLink={book?.spotifyLink || ""} accent={gc.color} iconColor={headerText} /></OptionalPanel>}
           {/* Botón de lectura en voz alta */}
           {ttsSupported && (
             <motion.button
@@ -646,7 +727,7 @@ function ReaderForBook() {
               <Pencil className="w-4 h-4" />
             </button>
           ) : (
-            <button onClick={toggleSave} aria-label={isSaved ? t("removedFromLibrary") : t("saveBook")} className="grid min-h-11 min-w-11 place-items-center transition-colors">
+            <button onClick={toggleSave} aria-pressed={isSaved} aria-label={isSaved ? t("savedBook") : t("saveBook")} className="grid min-h-11 min-w-11 place-items-center transition-colors">
               <AnimatePresence mode="wait">
                 {isSaved ? (
                   <motion.div key="s" initial={{scale:0.6}} animate={{scale:1}} exit={{scale:0.6}}>
@@ -664,7 +745,8 @@ function ReaderForBook() {
       </motion.div>
 
       {/* ── CONTENIDO ── */}
-      <div className="max-w-[660px] mx-auto px-5 sm:px-10 pt-20 pb-40">
+      <div ref={contentRef} className="max-w-[660px] mx-auto px-5 sm:px-10 pb-40"
+        style={{ paddingTop: "calc(5rem + env(safe-area-inset-top))" }}>
 
         {/* cabecera del libro */}
         <AnimatePresence>
@@ -711,7 +793,7 @@ function ReaderForBook() {
               <div className="mb-10 flex items-center gap-4">
                 <div className="flex-1 h-px"
                   style={{ background: `linear-gradient(to right, ${gc.color}35, transparent)` }} />
-                <h2 className="text-xs uppercase tracking-[0.22em] font-sans shrink-0"
+                <h2 className="min-w-0 max-w-full text-center text-xs uppercase tracking-[0.22em] font-sans"
                   style={{ color: gc.color + "bb" }}>
                   {cap.title}
                 </h2>
@@ -759,7 +841,7 @@ function ReaderForBook() {
 
             {/* TEXTO — seleccionable para diccionario, accesibilidad y traducción. */}
             <div
-              ref={directedTextRef}
+              ref={directedTextRef} data-chapter-key={chapterKey}
               className="font-serif"
               onDoubleClick={(e) => {
                 const sel = window.getSelection()?.toString().trim()
@@ -787,12 +869,9 @@ function ReaderForBook() {
                 WebkitUserSelect: "text",
               }}
             >
-              {narrativeParagraphsFor(String(cap.content || "")).map((paragraph, index) => (
-                <p key={index} data-tloque-paragraph={index} className="whitespace-pre-wrap mb-[1em] last:mb-0">
-                  {paragraph}
-                </p>
-              ))}
+              <ChapterText text={String(cap.content || "")} />
             </div>
+            <div ref={setFooterMarker} data-chapter-key={chapterKey} aria-hidden="true" className="h-px" />
 
             {/* ornamento de fin */}
             <div className="mt-16 flex items-center justify-center gap-3">
@@ -810,12 +889,12 @@ function ReaderForBook() {
 
         {/* ── NAVEGACIÓN ── */}
         {hasChapters && (
-          <div className="mt-12 flex items-center justify-between gap-3">
+          <div className="mt-12 flex items-center justify-between gap-2">
             <motion.button
               whileTap={{ scale: 0.93 }}
               onClick={() => changeChapter(Math.max(0, activeChapter - 1))}
-              disabled={activeChapter === 0 || transitioning}
-              className="flex items-center gap-2 px-4 py-3 rounded-xl font-sans text-sm transition-all disabled:opacity-25"
+              disabled={activeChapter === 0}
+              className="flex min-h-11 min-w-11 items-center justify-center gap-2 px-3 py-3 rounded-xl font-sans text-sm transition-all disabled:opacity-25"
               style={{
                 background: settings.readingMode === "dawn"
                   ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.04)",
@@ -824,52 +903,46 @@ function ReaderForBook() {
                 color:  textColor + "cc",
               }}
             >
-              <ChevronLeft className="w-4 h-4" /> {t("prevChapter")}
+              <ChevronLeft className="w-4 h-4" /> <span className="sr-only sm:not-sr-only">{t("prevChapter")}</span>
             </motion.button>
 
-            <div className="flex items-center gap-1.5 flex-wrap justify-center max-w-[120px]">
-              {chapters.map((_: any, i: number) => (
-                <motion.button key={i}
-                  onClick={() => changeChapter(i)}
-                  disabled={transitioning}
-                  animate={{ width: i === activeChapter ? 18 : 5 }}
-                  transition={{ duration: 0.25 }}
-                  className="h-[5px] rounded-full transition-colors"
-                  style={{
-                    background: i === activeChapter ? gc.color : textColor + "25",
-                    boxShadow:  i === activeChapter ? `0 0 6px ${gc.glow}` : "none",
-                    minWidth: 5,
-                  }}
-                />
-              ))}
-            </div>
+            <label className="relative flex min-h-[46px] min-w-0 flex-1 items-center justify-center rounded-xl border border-current/25 px-2 text-sm focus-within:ring-2" style={{ color: textColor }}>
+              <span aria-hidden="true" className="truncate">{t("chapter")} {activeChapter + 1} / {chapters.length} ▾</span>
+              <select data-testid="reader-chapter" aria-label={t("chapter")} value={activeChapter}
+                onChange={event => changeChapter(Number(event.target.value))}
+                className="absolute inset-0 h-full min-h-11 w-full cursor-pointer opacity-0 text-base">
+                <ChapterOptions chapters={chapters} />
+              </select>
+            </label>
 
             <motion.button
               whileTap={{ scale: 0.93 }}
               onClick={() => changeChapter(Math.min(chapters.length - 1, activeChapter + 1))}
-              disabled={activeChapter === chapters.length - 1 || transitioning}
-              className="flex items-center gap-2 px-4 py-3 rounded-xl font-sans text-sm transition-all disabled:opacity-25"
+              disabled={activeChapter === chapters.length - 1}
+              className="flex min-h-11 min-w-11 items-center justify-center gap-2 px-3 py-3 rounded-xl font-sans text-sm transition-all disabled:opacity-25"
               style={{
                 background: `${gc.glow}18`,
                 border:     `1px solid ${gc.color}30`,
                 color:      gc.color,
               }}
             >
-              {t("nextChapter")} <ChevronRight className="w-4 h-4" />
+              <span className="sr-only sm:not-sr-only">{t("nextChapter")}</span> <ChevronRight className="w-4 h-4" />
             </motion.button>
           </div>
         )}
 
         {/* ── COMENTARIOS DEL CAPÍTULO ── */}
-        {numericBookId !== null && (
-          <CommentsSection
-            bookId={numericBookId}
-            chapterIndex={activeChapter}
-            locked={activeChapter < maxChapter}
-            accentColor={gc.color}
-            accentGlow={gc.glow}
-            textColor={textColor}
-          />
+        {showFooter && numericBookId !== null && (
+          <OptionalPanel label="Comentarios no disponibles en este momento.">
+            <CommentsSection key={chapterKey}
+              bookId={numericBookId}
+              chapterIndex={activeChapter}
+              locked={activeChapter < maxChapter}
+              accentColor={gc.color}
+              accentGlow={gc.glow}
+              textColor={textColor}
+            />
+          </OptionalPanel>
         )}
 
         {/* ── INVITACIÓN DE APOYO (tercer capítulo) ── */}
@@ -899,7 +972,7 @@ function ReaderForBook() {
         )}
 
         {/* ── FIN ── */}
-        {activeChapter === chapters.length - 1 && (
+        {ending && (
           <motion.div
             initial={{ opacity: 0, y: 24 }}
             whileInView={{ opacity: 1, y: 0 }}
@@ -965,9 +1038,7 @@ function ReaderForBook() {
               {/* Estadísticas de lectura */}
               <div className="flex justify-center gap-6 mb-6">
                 {(() => {
-                  const totalW = book.chapters?.reduce(
-                    (acc: number, ch: any) => acc + (ch.content?.split(/\s+/).length || 0), 0
-                  ) || (book.content?.split(/\s+/).length || 0)
+                  const totalW = totalWords
                   const mins = Math.max(1, Math.round(totalW / 200))
                   return (
                     <>

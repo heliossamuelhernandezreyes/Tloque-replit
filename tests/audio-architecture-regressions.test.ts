@@ -55,11 +55,11 @@ test("service worker conserva la fonoteca y la impresión descargadas entre desp
   let activation: Promise<unknown> | undefined
   runInNewContext(read("client/public/sw.js"), {
     self: { addEventListener: (name: string, callback: typeof listeners[string]) => { listeners[name] = callback }, clients: { claim: async () => {} } },
-    caches: { keys: async () => ["tloque-shell-v1", "tloque-static-v1", "tloque-audio-v2", "tloque-print-v2", "obsolete-cache"], delete: async (name: string) => { deleted.push(name) } },
+    caches: { keys: async () => ["tloque-shell-v1", "tloque-static-v1", "tloque-audio-v2", "tloque-print-v2", "another-app", "tloque-shell-v0", "tloque-static-v0", "tloque-audio-v3"], delete: async (name: string) => { deleted.push(name) } },
   })
   listeners.activate({ waitUntil: promise => { activation = promise } })
   await activation
-  assert.deepEqual(deleted, ["obsolete-cache"])
+  assert.deepEqual(deleted, ["tloque-shell-v0", "tloque-static-v0"])
 })
 
 test("entrega de objetos soporta caché condicional y peticiones Range", () => {

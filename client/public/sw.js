@@ -17,28 +17,44 @@ self.addEventListener("message", event => {
 self.addEventListener("activate", event => {
   event.waitUntil((async () => {
     const keep = new Set([SHELL_CACHE, RUNTIME_CACHE, AUDIO_CACHE, PRINT_CACHE])
-    await Promise.all((await caches.keys()).filter(key => !keep.has(key)).map(key => caches.delete(key)))
+    // Other apps and explicitly downloaded media can share this origin.
+    const owned = /^tloque-(?:shell|static)-v\d+$/
+    try {
+      const expired = (await caches.keys()).filter(key => owned.test(key) && !keep.has(key))
+      await Promise.allSettled(expired.map(key => caches.delete(key)))
+    } catch { /* Storage can be temporarily unavailable. */ }
     await self.clients.claim()
   })())
 })
+
+// An unavailable cache or a full disk must never turn a valid HTTP response
+// into an error. Keep writes alive without delaying the response to the page.
+function remember(event, cacheName, key, response) {
+  if (!response.ok || response.status === 206) return
+  event.waitUntil((async () => {
+    try {
+      const copy = response.clone()
+      const cache = await caches.open(cacheName)
+      await cache.put(key, copy)
+    } catch { /* Best effort. Existing downloads stay intact. */ }
+  })())
+}
 
 self.addEventListener("fetch", event => {
   const request = event.request
   if (request.method !== "GET") return
   const url = new URL(request.url)
-  if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return
+  if (url.origin !== self.location.origin || /^\/api(?:\/|$)/i.test(url.pathname)) return
 
   if (request.mode === "navigate") {
     event.respondWith((async () => {
       try {
         const response = await fetch(request)
-        if (response.ok) {
-          const cache = await caches.open(SHELL_CACHE)
-          await cache.put("/", response.clone())
-        }
+        remember(event, SHELL_CACHE, "/", response)
         return response
       } catch {
-        return (await caches.match("/")) || Response.error()
+        try { return (await (await caches.open(SHELL_CACHE)).match("/")) || Response.error() }
+        catch { return Response.error() }
       }
     })())
     return
@@ -52,13 +68,14 @@ self.addEventListener("fetch", event => {
       // These are immutable, public build assets. A font fetched by CSS can
       // differ in its Origin header from the worker's fetch() despite having
       // identical bytes. Vary: Origin must not defeat offline font lookup.
-      const cached = printAsset ? await (await caches.open(PRINT_CACHE)).match(url.pathname, { ignoreVary: true }) : await caches.match(request)
-      if (cached) return cached
+      try {
+        const cached = printAsset
+          ? await (await caches.open(PRINT_CACHE)).match(url.pathname, { ignoreVary: true })
+          : await caches.match(request)
+        if (cached) return cached
+      } catch { /* Continue with the original request. */ }
       const response = await fetch(request)
-      if (response.ok) {
-        const cache = await caches.open(printAsset ? PRINT_CACHE : RUNTIME_CACHE)
-        await cache.put(request, response.clone())
-      }
+      remember(event, printAsset ? PRINT_CACHE : RUNTIME_CACHE, request, response)
       return response
     })())
   }

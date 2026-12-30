@@ -1,3 +1,4 @@
+import { routeSizes } from "./route-sizes.mjs"
 import { gzipSync } from "node:zlib"
 import { readdir, readFile, stat } from "node:fs/promises"
 import path from "node:path"
@@ -56,3 +57,11 @@ let visualGzip = 0
 for (const chunk of visualChunks) visualGzip += gzipSync(await readFile(path.join(assetsDirectory, chunk)), { level: 9 }).byteLength
 if (visualGzip > 300_000) throw new Error(`El 3D diferido excede 300 KB gzip: ${visualGzip} B`)
 console.log(`3D diferido: ${visualGzip} B gzip; sin importación estática desde el shell`)
+
+// Measure the full route, not just the first chunk. Include styles and
+// shared navigation, without optional tools activated after entering.
+const limits = { home: 325_000, book: 395_000, reader: 320_000 }
+for (const [route, size] of Object.entries(await routeSizes(path.resolve("dist/public")))) {
+  console.log(`${route} · JS y CSS en ${size.files} archivos · ${size.bytes} B / ${size.gzip} B gzip`)
+  if (size.gzip > limits[route]) throw new Error(`${route} supera el máximo de ${limits[route]} B gzip`)
+}
