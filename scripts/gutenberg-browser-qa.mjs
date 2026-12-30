@@ -147,7 +147,7 @@ try {
   const author = page.getByPlaceholder("Tu nombre", { exact: true })
   await author.waitFor()
   assert.equal(await author.inputValue(), "Miguel de Cervantes Saavedra")
-  assert.equal(await author.getAttribute("readonly"), null, "server draft keeps its original author and editorial identity")
+  assert.equal(await author.isEditable(), false, "imported Gutenberg credit must stay read-only in the editor")
   await page.setViewportSize({ width: 1440, height: 1000 })
   await open(page)
   await page.getByRole("button", { name: titles[2000], exact: true }).click()

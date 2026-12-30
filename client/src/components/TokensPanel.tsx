@@ -86,7 +86,7 @@ export default function TokensPanel({ bookId, accentColor, accentGlow, isDownloa
   const priceOf = (kind: "support" | "sale") => {
     const p = payCfg?.prices?.[kind]
     if (!p) return ""
-    const money = payOn ? `$${(p.cents / 100).toFixed(0)}` : ""
+    const money = `$${(p.cents / 100).toLocaleString("es-MX")} MXN`
     return ` · ${money}${money && p.tinta ? " · " : ""}${p.tinta ? `${displayTinta(p.tinta)} 💧` : ""}`
   }
   const tintaOf = (kind: "support" | "sale") => payCfg?.prices?.[kind]?.tinta ?? 10
@@ -267,10 +267,11 @@ export default function TokensPanel({ bookId, accentColor, accentGlow, isDownloa
         )}
       </div>
       {payMenu && <div className="space-y-3 text-xs text-white/70">
-        <p>{payMenu === "support" ? "Mecenazgo voluntario: la lectura es gratuita. Conservas la edición digital y tres ejemplares físicos que puedes guardar o regalar gratuitamente, sin fabricar para venta ni crear canjes digitales adicionales." : "Un ejemplar físico nuevo y su primera distribución comercial. Un canje digital definitivo a la primera cuenta; una reventa no lo renueva."}</p>
+        {payCfg?.prices?.[payMenu]?.cents === 2000 && <p>Precio base de $20 MXN · Referencia de catálogo de US$1. {payOn ? "El cargo se realiza en pesos mexicanos y la conversión depende de tu medio de pago." : "Los pagos reales están desactivados."}</p>}
+        <p>{payMenu === "support" ? "Mecenazgo voluntario: la lectura es gratuita. Conservas la edición digital y tres ejemplares físicos que puedes guardar o regalar gratuitamente, sin fabricar para venta ni crear canjes digitales adicionales." : "Una licencia permite imprimir y vender un solo ejemplar con folio, código QR y clave de canje. El canje digital se vincula una vez a la primera cuenta. Repetir la descarga conserva el mismo folio."}</p>
         {legal.data?.documents.filter(document => document.id === "terms").map(document => <details key={document.id}><summary className="cursor-pointer underline">Condiciones · {document.version}</summary><p className="mt-2 whitespace-pre-line leading-6">{document.text}</p></details>)}
         {legal.isError && <button onClick={() => void legal.refetch()} className="underline">Reintentar carga de condiciones</button>}
-        <p>El mecenazgo con Tinta incluye las tarjetas de recompensa disponibles y autorizadas de esta obra. Con Tinta nueva pagada, la regalía usa la base editorial fija; el sobreprecio del paquete corresponde a Tloque. Los créditos históricos mantienen su cálculo y se identifican en el desglose.</p>
+        <p>{payMenu === "support" && "El mecenazgo con Tinta incluye las tarjetas de recompensa disponibles y autorizadas de esta obra. "}Cada 10 Tintas nuevas equivalen a $1 MXN. Los créditos anteriores conservan su respaldo original.</p>
         {([moneyQuote, tintaQuote] as const).map((query, index) => <div key={index}>
           {query.isPending && <p>Cargando desglose {index === 0 ? "con tarjeta" : "con Tinta"}…</p>}
           {query.isError && <button className="underline" onClick={() => void query.refetch()}>{query.error.message} · Reintentar desglose</button>}

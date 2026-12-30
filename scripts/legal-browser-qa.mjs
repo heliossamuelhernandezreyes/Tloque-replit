@@ -48,7 +48,7 @@ await context.route("**/*", route => {
     const kind = url.searchParams.get("kind") === "sale" ? "sale" : "support"
     const price = DEFAULT_PRICES[kind]
     return route.fulfill({ json: { hash: (provider === "tinta" ? "d" : "e").repeat(64), canPay: true, economics: economicQuote({ bookId: 123, workHash: "c".repeat(64), agreementId: 1, agreementHash: "f".repeat(64), kind, provider, currency: "mxn", units: price.tinta, nominalCents: provider === "tinta" ? price.tinta * 200 : price.cents,
-      availableBackingCents: 4400, walletFunding: { legacyUnits: 0, legacyCents: 0, paidUnits: 20, paidCents: 4400 }, authorShareBps: kind === "sale" ? 7500 : provider === "tinta" ? 9000 : 5000, ...(kind === "sale" ? { fixedAuthorCents: 1800 } : {}), holdDays: 30, minimumCents: 10000 }) } })
+      availableBackingCents: 4000, walletFunding: { legacyUnits: 0, legacyCents: 0, paidUnits: 20, paidCents: 4000 }, authorShareBps: kind === "sale" ? 7500 : 9000, ...(kind === "sale" ? { fixedAuthorCents: 1800 } : {}), holdDays: 30, minimumCents: 10000 }) } })
   }
   if (url.pathname === "/api/commercial/agreements/123") return route.fulfill({ json: { hash: "f".repeat(64), document: commercialDocument, receipt: commercialAccepted ? { accepted_at: "2026-11-01T12:00:00Z" } : null } })
   if (url.pathname === "/api/commercial/agreements/123/accept") {
@@ -145,7 +145,7 @@ try {
   await screenshot("token-conditions-mobile")
   await page.getByRole("button", { name: /Licencia comercial ·/ }).click()
   await page.getByTestId("money-breakdown").waitFor()
-  assert.match(await page.getByTestId("money-breakdown").innerText(), /\$30\.00 MXN/)
+  assert.match(await page.getByTestId("money-breakdown").innerText(), /\$20\.00 MXN/)
   assert.match(await page.getByTestId("money-breakdown").innerText(), /titular \$18\.00 MXN/)
   await page.getByRole("button", { name: /Conseguir Tinta/ }).click()
   const walletDialog = page.getByRole("dialog", { name: "Monedero", exact: true })

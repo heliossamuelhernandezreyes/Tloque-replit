@@ -26,7 +26,7 @@ import { computeAllScores, canUseRarity, quotasFor, rungFor, LADDER, TYPE_SCALE 
 import { RARITIES, TICKET, PITY, pityCountdown, poolStatus } from "@shared/gacha";
 import { PRICES, TINTA_PACKS, TINTA_CENTS, AUTHOR_SHARE_STORY, AUTHOR_SHARE_BOOK, priceFor, isStory, stripeEnabled, betaPaymentsEnabled, createCheckoutSession, economySnapshotForBook, refundStripePayment, verifyStripeWebhook, splitEarnings } from "./payments";
 import { debitTinta } from "./economy";
-import { COMMERCE_VERSION } from "@shared/commerce";
+import { COMMERCE_VERSION, tintaOrderCents } from "@shared/commerce";
 import { displayTinta, TINTA_CURRENCY, PAID_TINTA_POLICY, paidFunding } from "@shared/tinta";
 import { registerPayoutRoutes } from "./payouts";
 import { isProtectedClaimKey, protectClaimKey, revealClaimKey, verifyClaimKey } from "./claimKeys";
@@ -1311,7 +1311,7 @@ export async function registerRoutes(
           if (pending) return { reply: { code: 409, body: { message: "Ya existe un pago pendiente para esta obra" } } }
         }
         const [order] = await tx.insert(tokenOrders).values({
-          userId, bookId, kind, amountCents: provider === "beta" ? 0 : price.cents, currency: price.currency,
+          userId, bookId, kind, amountCents: provider === "beta" ? 0 : provider === "tinta" ? tintaOrderCents(price.cents, quoted.economics) : price.cents, currency: price.currency,
           status: "pending", provider, purchaseKey, purchaseFingerprint, ...economySnapshotForBook(book, quoted.economics.authorShareBps / 10_000),
           editionId: edition.id,
           purchaseTerms: { accepted: true, documentHash: bundle.hash, version: bundle.version,
@@ -2351,7 +2351,7 @@ export async function registerRoutes(
         if (!quote.canPay) throw new LegalRequirementError("tinta_insuficiente", "INSUFFICIENT_TINTA", 402)
         const edition = await freezeLicensedEdition(tx, book, quote.permission.receipt.id, quote.permission.choices)
         const [order] = await tx.insert(tokenOrders).values({
-          userId, bookId: book.id, kind: "card", amountCents: card.priceTinta * TINTA_CENTS,
+          userId, bookId: book.id, kind: "card", amountCents: tintaOrderCents(card.priceTinta * TINTA_CENTS, quote.economics),
           currency: "mxn", status: "pending", provider: "tinta", editionId: edition.id,
           ...economySnapshotForBook(book, quote.economics.authorShareBps / 10_000),
           purchaseTerms: { accepted: true, documentHash: bundle.hash, documents: bundle.documents,

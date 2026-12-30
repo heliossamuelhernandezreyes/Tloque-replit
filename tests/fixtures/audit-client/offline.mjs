@@ -20,7 +20,14 @@ function Harness(){result=useBook(777);return null;}
 async function readFresh(Component=Harness){
   const client=new QueryClient({defaultOptions:{queries:{retry:false,gcTime:0}}});
   let view;
-  await act(async()=>{view=TestRenderer.create(React.createElement(QueryClientProvider,{client},React.createElement(Component)));await new Promise(resolve=>setTimeout(resolve,60));});
+  result=undefined;
+  await act(async()=>{view=TestRenderer.create(React.createElement(QueryClientProvider,{client},React.createElement(Component)));});
+  // Wait for a terminal render. A fixed delay races React Query on busy CI workers.
+  const deadline=Date.now()+3000;
+  while(!result || result.isPending || result.isFetching){
+    assert.ok(Date.now()<deadline,"La consulta no terminó dentro del plazo de la prueba");
+    await act(async()=>{await new Promise(resolve=>setTimeout(resolve,10));});
+  }
   const value=result;
   await act(async()=>view.unmount());client.clear();
   return value;
