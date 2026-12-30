@@ -37,6 +37,11 @@ interface Props {
 export default function WalletPanel({ open, onClose, accentColor, accentGlow }: Props) {
   const { t, settings } = useSettings()
   const queryClient = useQueryClient()
+  const refreshPurchasingPower = () => {
+    for (const key of ["/api/wallet", "/api/tokens/quote", "/api/cards/quote"]) {
+      void queryClient.invalidateQueries({ queryKey: [key] })
+    }
+  }
   const [acceptedPackKey, setAcceptedPackKey] = useState("")
   const legal = useQuery<{hash:string; documents:LegalDocument[]}>({ queryKey:["/api/legal/documents"], enabled:open, staleTime:0,
     queryFn: async()=>{ const response=await fetch("/api/legal/documents",{cache:"no-store"}); if(!response.ok) throw new Error("No se pudieron cargar las condiciones"); return response.json() } })
@@ -78,7 +83,7 @@ export default function WalletPanel({ open, onClose, accentColor, accentGlow }: 
         const order: WalletOrderStatus = await response.json()
         if (reconcileWalletIntent(localStorage, order) && order.status === "paid") {
           setPreviousConfirmed(true)
-          void queryClient.invalidateQueries({ queryKey: ["/api/wallet"] })
+          refreshPurchasingPower()
         }
       }
       return true
@@ -129,7 +134,7 @@ export default function WalletPanel({ open, onClose, accentColor, accentGlow }: 
       }
       if (data?.replayed) setPreviousConfirmed(true)
       else setCredited(data?.credited || 0)
-      queryClient.invalidateQueries({ queryKey: ["/api/wallet"] })
+      refreshPurchasingPower()
     },
   })
 

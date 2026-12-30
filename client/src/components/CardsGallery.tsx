@@ -51,7 +51,13 @@ export default function CardsGallery({ bookId, accentColor, accentGlow }: Props)
       if (!res.ok) {
         const e = await res.json().catch(() => ({}))
         if (e.message === "tinta_insuficiente") {
-          throw new Error(t("notEnoughTinta").replace("{n}", String(Math.max(0, (e.needed || 0) - (e.balance || 0)))))
+          setAcceptedHash("")
+          void quote.refetch()
+          void queryClient.invalidateQueries({ queryKey: ["/api/wallet"] })
+          const missing = e.missing ?? (Number.isSafeInteger(e.needed) && Number.isSafeInteger(e.balance) ? e.needed - e.balance : 0)
+          throw new Error(Number.isSafeInteger(missing) && missing > 0
+            ? t("notEnoughTinta").replace("{n}", String(displayTinta(missing)))
+            : "El saldo ha cambiado. Revisa tu Tinta antes de intentar la compra de nuevo.")
         }
         if (res.status === 409) { setAcceptedHash(""); void quote.refetch() }
         throw new Error(e.message || "Error")
@@ -61,6 +67,9 @@ export default function CardsGallery({ bookId, accentColor, accentGlow }: Props)
     onSuccess: () => {
       setSelected(null); setAcceptedHash("")
       queryClient.invalidateQueries({ queryKey: ["/api/books/cards", bookId] })
+      queryClient.invalidateQueries({ queryKey: ["/api/cards/collection"] })
+      queryClient.invalidateQueries({ queryKey: ["/api/tokens/quote"] })
+      queryClient.invalidateQueries({ queryKey: ["/api/books", bookId] })
       queryClient.invalidateQueries({ queryKey: ["/api/wallet"] })
     },
   })
