@@ -201,9 +201,16 @@ function scheduleMemberEnvelope(param: AudioParam, events: readonly OrchestralPh
   param.exponentialRampToValueAtTime(0.0001, end + release)
 }
 
-function eventControlSpan(events: readonly OrchestralPhysicalStringEvent[], index: number) {
+/** Web Audio rejects even sub-sample overlaps between consecutive value curves.
+ * Compute the boundary on the absolute audio clock; hold the final value for
+ * one sample before the next curve instead of relying on floating point equality.
+ * Note onset, pitch, envelope and phrase timing are unchanged. */
+export function eventControlSpan(events: readonly OrchestralPhysicalStringEvent[], index: number, startAt: number, sampleRate: number) {
   const event = events[index], next = events[index + 1]
-  return Math.max(0.01, Math.min(event.durationSeconds, next ? next.timeSeconds - event.timeSeconds : event.durationSeconds))
+  const duration = Math.max(0.01, event.durationSeconds)
+  if (!next) return duration
+  const gap = (startAt + next.timeSeconds) - (startAt + event.timeSeconds)
+  return Math.min(duration, Math.max(Number.EPSILON, gap - 1 / sampleRate))
 }
 
 function physicalCurve(
@@ -242,7 +249,7 @@ function scheduleBodyPerformance(
   tuning: NormalizedStringTuning,
 ) {
   for (let eventIndex = 0; eventIndex < events.length; eventIndex += 1) {
-    const event = events[eventIndex], span = eventControlSpan(events, eventIndex), at = startAt + event.timeSeconds
+    const event = events[eventIndex], span = eventControlSpan(events, eventIndex, startAt, sampleRate), at = startAt + event.timeSeconds
     const curve = physicalCurve(event, span, Math.max(2, Math.ceil(span * 24)), track, controls, "sympatheticCoupling")
     body.gain.setValueCurveAtTime(Float32Array.from(curve, value => (0.55 + value * 0.45) * tuning.bodyScale), at, span)
     const dynamics = applyOrchestraConductorToDynamics(
@@ -326,7 +333,7 @@ function scheduleWorkletMember(
   schedulePitch(frequency, events, startAt, memberCents)
   gate.setValueAtTime(0, Math.max(0, begins - 0.001)); gate.setValueAtTime(1, begins); gate.setValueAtTime(0, noteEnd)
   for (let eventIndex = 0; eventIndex < events.length; eventIndex += 1) {
-    const event = events[eventIndex], span = eventControlSpan(events, eventIndex)
+    const event = events[eventIndex], span = eventControlSpan(events, eventIndex, startAt, context.sampleRate)
     const at = startAt + event.timeSeconds
     const dynamics = applyOrchestraConductorToDynamics(
       applyIntelligentPerformanceGestureToDynamics(
@@ -413,7 +420,7 @@ function scheduleWaveguideMember(
   const returnEvents = events.map(event => ({ ...event, notes: [event.notes[0] - 12] }))
   schedulePitch(returnWave.delayTime, returnEvents, startAt, memberCents, true, context.sampleRate)
   for (let eventIndex = 0; eventIndex < events.length; eventIndex += 1) {
-    const event = events[eventIndex], span = eventControlSpan(events, eventIndex)
+    const event = events[eventIndex], span = eventControlSpan(events, eventIndex, startAt, context.sampleRate)
     const at = startAt + event.timeSeconds
     const dynamics = applyOrchestraConductorToDynamics(
       applyIntelligentPerformanceGestureToDynamics(

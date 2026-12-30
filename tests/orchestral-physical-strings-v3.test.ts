@@ -12,6 +12,7 @@ import {
   ORCHESTRAL_STRING_DSP_VERSION,
   ORCHESTRAL_STRING_WORKLET_PROCESSOR,
   isBowedOrchestralString,
+  eventControlSpan,
   orchestralBowFrictionCurve,
   orchestralStringProfileFor,
   orchestralStringQuality,
@@ -255,5 +256,21 @@ test("el procesador AudioWorklet real es determinista, finito y conserva varias 
     }
     const cents = 1200 * Math.log2(measured / targetFrequency)
     assert.ok(Math.abs(cents) < 12, `${targetFrequency} Hz -> ${measured.toFixed(2)} Hz (${cents.toFixed(1)} cents)`)
+  }
+})
+
+
+test("las curvas legato no se solapan por redondeo al reiniciar el reloj de audio", () => {
+  const events = [
+    { timeSeconds: 0, durationSeconds: 3.031579990635063, notes: [60], velocity: 0.5 },
+    { timeSeconds: 3.0315799906350625, durationSeconds: 2.96242268215018, notes: [62], velocity: 0.5 },
+  ]
+  for (const sampleRate of [32000, 44100, 48000, 96000]) {
+    for (const start of [0, 0.2287712451510065, 0.14, 3.77, 42.00001, 36000.123]) {
+      const duration = eventControlSpan(events, 0, start, sampleRate)
+      const next = start + events[1].timeSeconds
+      assert.ok(duration > 0 && duration <= events[0].durationSeconds)
+      assert.ok(start + duration < next, `overlap: ${start} at ${sampleRate}`)
+    }
   }
 })

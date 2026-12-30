@@ -1,3 +1,4 @@
+import RevisionHistory from "@/components/RevisionHistory"
 import { accountStorage as localStorage, accountFetch as fetch } from "@/lib/account-context"
 import { useState, useRef, useEffect, useCallback, useMemo } from "react"
 import { useLocation } from "wouter"
@@ -12,6 +13,7 @@ import { type CoverFxConfig } from "@/lib/cover-effects"
 import { LayerUpload } from "@/components/LayerUpload"
 import {
   classifyDurableDraft,
+  sameEditableManuscript,
   loadDurableEditorDraft,
   removeDurableEditorDraft,
   saveDurableEditorDraft,
@@ -328,6 +330,9 @@ export default function Editor() {
   // Metadata del libro de servidor que se está editando (admin/clásicos).
   // Se preserva al guardar para no corromper autor, idioma, etc.
   const [serverMeta,    setServerMeta]    = useState<any>(null)
+  const editingServer = isServerBookId(Number(new URLSearchParams(window.location.search).get("id")))
+  const [loadingServer, setLoadingServer] = useState(editingServer)
+  const [serverLoadError, setServerLoadError] = useState(false)
   // Ref espejo: el autoguardado lo lee sin quedar "desactualizado"
   const serverMetaRef = useRef<any>(null)
   useEffect(() => { serverMetaRef.current = serverMeta }, [serverMeta])
@@ -350,10 +355,10 @@ export default function Editor() {
   // Las obras nuevas heredan el nombre autenticado; no se presenta un campo
   // editable que sugiera la posibilidad de publicar como otra persona.
   useEffect(() => {
-    if (!serverMeta && user?.name) {
+    if (!editingServer && !serverMeta && user?.name) {
       setForm(current => current.author ? current : { ...current, author: user.name })
     }
-  }, [user?.name, serverMeta])
+  }, [user?.name, serverMeta, editingServer])
 
   // Cargar libro existente si editamos
   useEffect(() => {
@@ -381,7 +386,7 @@ export default function Editor() {
             label: "local",
             savedAt: durable.savedAt,
             value: durable.value,
-            decision: canonical
+            decision: canonical && sameEditableManuscript(durable.value, canonical) ? "same" : canonical
               ? classifyDurableDraft(durable, {
                   value: canonical,
                   revision: canonical.revision,
@@ -404,15 +409,19 @@ export default function Editor() {
                 contentHash: "cloud",
                 value: payload.draft.data as EditableBook,
               }
-              // Un hash deliberadamente distinto obliga a clasificar por
-              // revisión/fecha; el servidor ya validó y normalizó el JSON.
+              // A synchronized cloud draft is a normal saved draft, not an
+              // unsaved recovery popup, unless its base revision is stale.
+              const equal = sameEditableManuscript(cloudEnvelope.value, canonical)
+              const sameBase = cloudEnvelope.baseRevision === (canonical.revision ?? 1)
+              const stale = cloudEnvelope.baseRevision < (canonical.revision ?? 1)
+              if (sameBase) for (const candidate of candidates) {
+                if (candidate.label === "local" && sameEditableManuscript(candidate.value, cloudEnvelope.value)) candidate.decision = "same"
+              }
               candidates.push({
                 label: "cloud",
                 savedAt: cloudEnvelope.savedAt,
                 value: cloudEnvelope.value,
-                decision: cloudEnvelope.baseRevision < (canonical.revision ?? 1)
-                  ? "stale"
-                  : "recover",
+                decision: equal ? "same" : stale ? "stale" : sameBase ? "recover" : "unknown",
               })
             }
           }
@@ -426,7 +435,8 @@ export default function Editor() {
           ? new Date(candidate.savedAt).toLocaleString()
           : "fecha desconocida"
         const stale = candidate.decision === "stale"
-        const accept = window.confirm(stale
+        const normalCloudDraft = candidate.label === "cloud" && canonical?.status === "draft" && candidate.decision === "recover"
+        const accept = normalCloudDraft || window.confirm(stale
           ? `Hay una copia ${candidate.label === "cloud" ? "en la nube" : "local"} anterior a la revisión actual (${when}). No se aplicará automáticamente. ¿Quieres recuperarla como borrador para compararla?`
           : `Hay una copia de recuperación ${candidate.label === "cloud" ? "en la nube" : "local"} con cambios (${when}). ¿Quieres continuar desde esa copia?`)
         if (!accept) return
@@ -440,8 +450,8 @@ export default function Editor() {
         })
         setManuscriptDirty(true)
         setMetaOpen(false)
-        setSaveStatus("recovered")
-        setTimeout(() => setSaveStatus("idle"), 3500)
+        if (normalCloudDraft) { setSaveStatus("saved"); setSavedAt(candidate.savedAt || Date.now()) }
+        else { setSaveStatus("recovered"); setTimeout(() => setSaveStatus("idle"), 3500) }
       } catch (error) {
         console.warn("No se pudieron comparar las copias de recuperación", error)
       }
@@ -469,13 +479,15 @@ export default function Editor() {
       try {
         const res = await fetch(`/api/books/${editId}`, { credentials: "include" })
         if (!res.ok) {
-          await recoverCopies(editId, found ?? null)
+          // A server manuscript is authoritative. Never open an empty editor
+          // or permit a blind write while its revision/author cannot load.
+          setServerLoadError(true)
           return
         }
         const book = await res.json() as EditableBook & Record<string, any>
         setForm(book)
         savedVersion.current = pendingVersion.current
-      setManuscriptDirty(false)
+        setManuscriptDirty(false)
         setMetaOpen(false)
         configureCover(book)
         if (editSource === "server") {
@@ -493,7 +505,9 @@ export default function Editor() {
         }
         await recoverCopies(editId, book)
       } catch {
-        await recoverCopies(editId, found ?? null)
+        setServerLoadError(true)
+      } finally {
+        setLoadingServer(false)
       }
     })()
   }, [])
@@ -611,6 +625,42 @@ export default function Editor() {
     setSaveStatus("idle")
     autoSaveTimer.current = setTimeout(() => { void doSaveDraft(formRef.current, true) }, 2000)
   }, [])
+
+  function backupDraft() {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(formRef.current, null, 2)], { type: "application/json" }))
+    const link = document.createElement("a")
+    link.href = url
+    link.download = `tloque-${formRef.current.id}-borrador.json`
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 30000)
+  }
+
+  async function restoreRevision(target: number) {
+    const current = formRef.current
+    if (!isServerBookId(current.id) || !current.revision) throw new Error("Espera a que se guarde la obra.")
+    if (pendingVersion.current > savedVersion.current) await doSaveDraft(current, true)
+    await durableSaveQueue.current
+    const response = await fetch(`/api/books/${current.id}/revisions/${target}/restore`, {
+      method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expectedRevision: current.revision, expectedDraftRevision: cloudDraftRevision.current, asDraft: true }),
+    })
+    const data = await response.json()
+    if (!response.ok || !data.restoredToDraft || !data.draft?.data) throw new Error(data.message || "Revisa la conexión y recarga la obra.")
+    const next: EditableBook = { ...current, ...data.draft.data, status: current.status, id: current.id, revision: current.revision }
+    if (!next.chapters?.length) next.chapters = [{ title: "Capítulo 1", content: data.draft.data.content || "" }]
+    cloudDraftRevision.current = data.draft.draftRevision
+    setForm(next)
+    formRef.current = next
+    setActiveChapter(0)
+    setCoverMode(next.coverFx?.mode !== "layered" ? "simple" : next.coverFx.layers?.front ? "triple" : "double")
+    setManuscriptDirty(true)
+    setSavedAt(Date.now())
+    setSaveError("")
+    setSaveStatus("saved")
+    try { await recoveryCopy(next).local }
+    catch { setSaveError("Borrador recuperado en la nube. No se pudo actualizar la copia en este dispositivo.") }
+    toast({ title: `Revisión ${target} recuperada como borrador privado` })
+  }
 
   function saveDraft() {
     void doSaveDraft(formRef.current).catch(() => undefined)
@@ -742,16 +792,18 @@ export default function Editor() {
       // del admin; vive en el servidor. Solo confirmar y volver.
       if (serverMeta) {
         savedVersion.current = pendingVersion.current
-      setManuscriptDirty(false)
+        setManuscriptDirty(false)
         if (form.id) void removeDurableEditorDraft(form.id).catch(() => undefined)
         setSaveStatus("saved")
         toast({
           title: "Cambios guardados ✦",
           description: serverMeta.status === "review"
             ? "El libro sigue en revisión con tus correcciones."
-            : "El libro del catálogo se actualizó para todos.",
+            : "La edición se guardó en el catálogo.",
         })
-        setLocation("/library")
+        // Imported classics belong to their original author, not the admin's
+        // personal Published tab. Open the actual book rather than an empty list.
+        setLocation(serverMeta.status !== "review" && serverBook?.status === "published" && serverId ? `/book/${serverId}` : "/library")
         return
       }
 
@@ -906,9 +958,17 @@ export default function Editor() {
     void leaveEditor(directionUrl)
   }
 
+  if (loadingServer || serverLoadError) return <main className="grid min-h-[70vh] place-items-center bg-black p-6 text-zinc-100">
+    <section className="max-w-md space-y-3 rounded-2xl border border-white/10 p-6" role={serverLoadError ? "alert" : "status"}>
+      <h1 className="text-xl font-medium">{serverLoadError ? "No se pudo abrir la edición" : "Abriendo el manuscrito…"}</h1>
+      <p className="text-sm text-zinc-400">{serverLoadError ? "Tus cambios guardados siguen intactos. Vuelve a cargar la edición para recuperar la versión correcta." : "Recuperando el título, autor, capítulos y revisión guardados."}</p>
+      {serverLoadError && <div className="flex flex-wrap gap-3"><button className="rounded-lg bg-white/10 px-4 py-3" onClick={() => window.location.reload()}>Reintentar</button><button className="rounded-lg border border-white/20 px-4 py-3" onClick={() => setLocation("/library")}>Volver a la biblioteca</button></div>}
+    </section>
+  </main>
+
   return (
     <div className="min-h-screen bg-black text-zinc-300 overflow-x-hidden">
-      {showRights && <PublicationConsent category={form.type} onConfirm={resolveRights} onCancel={() => resolveRights(null)} />}
+      {showRights && <PublicationConsent category={form.type} classic={!!serverMeta?.isClassic} onConfirm={resolveRights} onCancel={() => resolveRights(null)} />}
 
       {saveError && <div role="alert" className="fixed bottom-4 left-4 right-4 z-[100] mx-auto max-w-xl rounded-xl border border-amber-200/40 bg-zinc-950 p-4 text-sm text-amber-100">
         <p>{saveError}</p><button className="mt-2 min-h-11 rounded-lg border border-white/30 px-4 text-white" onClick={saveDraft}>Reintentar guardado</button>
@@ -923,7 +983,7 @@ export default function Editor() {
           borderBottom:   "1px solid rgba(255,255,255,0.06)",
         }}
       >
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-1 sm:gap-2">
           <motion.button
             whileTap={{ scale: 0.92 }}
             onClick={() => { void leaveEditor("/library") }} disabled={leaving}
@@ -934,13 +994,14 @@ export default function Editor() {
             <ArrowLeft className="w-4 h-4" />
           </motion.button>
 
-          <div className="min-w-0 text-xs text-zinc-300" role="status" aria-live="polite" data-testid="editor-save-state">
+          <div className="min-w-0 break-words text-[11px] leading-tight text-zinc-300 sm:text-xs" role="status" aria-live="polite" data-testid="editor-save-state">
             <span>{saveStatus === "saving" ? "Guardando…" : saveStatus === "saved" ? "Sincronizado" : saveStatus === "local" ? "Guardado en este dispositivo" : saveStatus === "error" ? "Sin guardar" : saveStatus === "recovered" ? "Borrador recuperado" : pendingVersion.current > savedVersion.current ? "Cambios sin guardar" : "Borrador"}</span>
             {savedAt && <time className="hidden sm:inline"> · {new Date(savedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>}
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+          {isServerBookId(form.id) && form.id && form.revision && !loadingServer && <RevisionHistory key={form.id} id={form.id} revision={form.revision} restore={restoreRevision} backup={backupDraft} />}
           <button
             onClick={() => setShowChecklist(value => !value)}
             className="relative hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-sans"
@@ -1133,7 +1194,7 @@ export default function Editor() {
                             <input
                               value={(form as any)[field]}
                               onChange={e => update(field, e.target.value)}
-                              readOnly={field === "author" && !serverMeta}
+                              readOnly={field === "author" && (!serverMeta || serverMeta.isClassic)}
                               placeholder={placeholder}
                               className="w-full text-white text-sm outline-none font-sans rounded-lg px-3 py-2"
                               style={{

@@ -655,6 +655,8 @@ try {
     const {rows:[voice]}=await client.query("insert into voice_profiles(label,provider_voice_id,license,status) values('Lease fixture','lease-fixture','synthetic','published') returning id");
     const profile=compileSpeechProject({version:1,bookId:book.id,chapterIndex:0,revision:1,contentHash,narratorVoiceProfileId:voice.id,spans:[{id:'narration',paragraphIndex:0,startOffset:0,endOffset:content.length,kind:'narration',speakerId:'narrator'}]},content,contentHash,new Set([voice.id]));
     await client.query("insert into speech_profiles(book_id,chapter_index,revision,source_project_revision,content_hash,status,character_count,data) values($1,0,1,1,$2,'approved',$3,$4)",[book.id,contentHash,profile.characterCount,JSON.stringify(profile)]);
+    // Exercise the SQL / JS boundary independently of the host CI time zone.
+    await client.query("SET TIME ZONE 'America/Monterrey'");
     const activeToken = key(), activeHash = createHash('sha256').update(speechCacheMaterial(profile,'fixture')).digest('hex');
     const { rows: [active] } = await client.query(`insert into audiobook_jobs(request_key,cache_key,user_id,book_id,chapter_index,speech_profile_revision,content_hash,model_id,status,estimated_paper,reserved_paper,expected_characters,claim_token,lease_expires_at,started_at)
       values($1,$2,$3,$4,0,1,$6,'fixture','processing',4,4,4000,$5,now()+interval '1 minute',now()) returning id`, [key(), activeHash, userId, book.id, activeToken, contentHash]);
@@ -667,6 +669,7 @@ try {
     assert.equal((await heartbeat(activeToken)).status, 409);
     await recoverExpiredAudiobookJobs();
     assert.equal((await client.query("select count(*) from wallet_ledger where ref_type='audiobook_job' and ref_id=$1 and reason='refund_ai'", [active.id])).rows[0].count, '1');
+    await client.query('RESET TIME ZONE');
     const bytes = MODEL_ACCOUNT_QUOTA / 10;
     const reservations = await Promise.all(Array.from({ length: 12 }, (_, i) => reserveVisualUpload(userId, String(i).padStart(64, '0'), bytes)));
     assert.equal(reservations.filter(Boolean).length, 10);

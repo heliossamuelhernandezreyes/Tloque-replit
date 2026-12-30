@@ -420,7 +420,8 @@ export class NativeSampleScoreEngine {
     } catch (error) {
       if (playToken !== this.playToken) return 0
       this.loading = false
-      console.error("Tloque native acoustic playback failed:", error)
+      console.error("Tloque native acoustic playback failed:", error instanceof Error || error instanceof DOMException ? `${error.name}: ${error.message}
+${error.stack ?? ""}` : String(error))
       this.stopRuntime(); this.listener("error", cue)
       return 0
     }

@@ -61,6 +61,8 @@ const cloudBookDraftSchema = z.object({
 }).strict()
 
 const restoreBookRevisionSchema = z.object({
+  asDraft: z.boolean().default(false),
+  expectedDraftRevision: z.number().int().min(0).default(0),
   expectedRevision: z.number().int().min(1),
 }).strict()
 
@@ -288,6 +290,10 @@ export async function registerRoutes(
       const input = api.books.update.input.parse(req.body)
       const { expectedRevision, expectedDraftRevision, legalAcceptance, ...requestedUpdates } = input
       const updates = userIsAdmin ? requestedUpdates : authorBookInput(requestedUpdates, req.user)
+      // A catalog edit cannot transfer ownership or overwrite the original Gutenberg credit.
+      if (existing.isClassic && existing.authorId === null && existing.gutenbergId) {
+        for (const key of ["author", "authorId", "isClassic", "sourceMetadata", "gutenbergId", "isAuthored"]) delete (updates as any)[key]
+      }
       // Un autor puede corregir una obra moderada, pero no levantar su propia
       // revisión. Sólo el flujo administrativo de visibilidad puede hacerlo.
       if (!userIsAdmin && existing.status === "review") updates.status = "review"
@@ -326,30 +332,28 @@ export async function registerRoutes(
       const book = await storage.getBook(id)
       if (!book) return res.status(404).json({ message: "Libro no encontrado" })
       if (!canEditBook(req, book)) return res.status(403).json({ message: "No tienes permiso para editar este libro" })
-      const [draft] = await db.select().from(bookDrafts).where(eq(bookDrafts.bookId, id))
+      const [draft] = await db.select().from(bookDrafts).where(and(eq(bookDrafts.bookId, id), eq(bookDrafts.authorId, (req.user as any).id)))
       res.json({ draft: draft ?? null, currentRevision: book.revision })
     } catch {
       res.status(500).json({ message: "No se pudo cargar el borrador" })
     }
   })
 
-  app.put("/api/books/:id/draft", rateLimit(60_000, 30), async (req, res) => {
-    try {
-      if (!req.isAuthenticated()) return res.status(401).json({ message: "Inicia sesión" })
-      const id = Number(req.params.id)
-      const parsed = cloudBookDraftSchema.parse(req.body)
+  async function persistDraft(req: import("express").Request, res: import("express").Response, id: number,
+    parsed: z.infer<typeof cloudBookDraftSchema>, restored = false) {
       const userId = (req.user as any).id as number
       const saved = await db.transaction(async tx => {
         await lockManuscript(tx, id)
         const [book] = await tx.select().from(books).where(eq(books.id, id)).for("update")
         if (!book || book.status === "deleted") return { code: 404, message: "Libro no encontrado" } as const
         if (!canEditBook(req, book)) return { code: 403, message: "No tienes permiso para editar este libro" } as const
+        if (book.rightsHold || !["published", "draft"].includes(book.status)) return { code: 409, message: "La obra está retenida o en revisión" } as const
         if (parsed.baseRevision !== book.revision) {
           return { code: 409, message: "La obra cambió desde que comenzó este borrador.", currentRevision: book.revision } as const
         }
         const [current] = await tx.select().from(bookDrafts).where(eq(bookDrafts.bookId, id))
         const expected = parsed.expectedDraftRevision
-        if ((current?.draftRevision ?? 0) !== expected) {
+        if ((current && current.authorId !== userId) || (current?.draftRevision ?? 0) !== expected) {
           return { conflict: current?.draftRevision ?? 0, draft: null }
         }
         const nextRevision = expected + 1
@@ -379,7 +383,15 @@ export async function registerRoutes(
           currentDraftRevision: saved.conflict,
         })
       }
-      res.json({ draft: saved.draft })
+      return res.json({ draft: saved.draft, ...(restored ? { restoredToDraft: true } : {}) })
+  }
+
+  app.put("/api/books/:id/draft", rateLimit(60_000, 30), async (req, res) => {
+    try {
+      if (!req.isAuthenticated()) return res.status(401).json({ message: "Inicia sesión" })
+      const id = Number(req.params.id)
+      const parsed = cloudBookDraftSchema.parse(req.body)
+      return await persistDraft(req, res, id, parsed)
     } catch (err) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: err.issues[0].message })
       res.status(500).json({ message: "No se pudo guardar el borrador" })
@@ -397,7 +409,7 @@ export async function registerRoutes(
         if (!book || book.status === "deleted") return 404
         if (!canEditBook(req, book)) return 403
         const [draft] = await tx.select().from(bookDrafts).where(eq(bookDrafts.bookId, id))
-        if ((draft?.draftRevision ?? 0) !== expected) return 409
+        if ((draft && draft.authorId !== (req.user as any).id) || (draft?.draftRevision ?? 0) !== expected) return 409
         await tx.delete(bookDrafts).where(eq(bookDrafts.bookId, id))
         return 204
       })
@@ -413,7 +425,7 @@ export async function registerRoutes(
   app.get("/api/books/:id/revisions", async (req, res) => {
     try {
       const id = Number(req.params.id)
-      const book = await storage.getBook(id)
+      const [book] = await db.select({ authorId: books.authorId, revision: books.revision }).from(books).where(and(eq(books.id, id), sql`${books.status} <> 'deleted'`))
       if (!book) return res.status(404).json({ message: "Libro no encontrado" })
       if (!canEditBook(req, book)) return res.status(403).json({ message: "No tienes permiso para ver el historial" })
       const before = Number(req.query.before)
@@ -447,6 +459,13 @@ export async function registerRoutes(
       // como efecto lateral. El autor visible de un clásico también se conserva.
       safeSnapshot.status = book.status
       if (!hasCapability(req.user, "manageCatalog")) safeSnapshot.author = (req.user as any)?.name || book.author
+      if (parsed.asDraft || book.status === "published") {
+        safeSnapshot.status = "draft"
+        safeSnapshot.author = book.author
+        return await persistDraft(req, res, id, cloudBookDraftSchema.parse({
+          baseRevision: parsed.expectedRevision, expectedDraftRevision: parsed.expectedDraftRevision, data: safeSnapshot,
+        }), true)
+      }
       const restored = await storage.updateBook(id, safeSnapshot, {
         expectedRevision: parsed.expectedRevision,
         changedBy: (req.user as any).id,

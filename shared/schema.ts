@@ -873,12 +873,12 @@ export const audiobookJobs = pgTable("audiobook_jobs", {
   expectedCharacters: integer("expected_characters").notNull(),
   actualCharacters: integer("actual_characters").notNull().default(0),
   claimToken: text("claim_token"),
-  leaseExpiresAt: timestamp("lease_expires_at"),
+  leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
   provider: text("provider").notNull().default("elevenlabs"),
   errorCode: text("error_code").notNull().default(""),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-  startedAt: timestamp("started_at"),
-  finishedAt: timestamp("finished_at"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  startedAt: timestamp("started_at", { withTimezone: true }),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
 })
 
 export type VoiceProfile = typeof voiceProfiles.$inferSelect

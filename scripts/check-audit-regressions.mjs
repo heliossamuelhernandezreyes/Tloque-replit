@@ -121,6 +121,10 @@ try {
     assert.equal(nextClassic.data.nextCursor,null);
     const found=await request(classicRoute+'/books?q='+encodeURIComponent('crónica antigua'),{role:null});
     assert.deepEqual(found.data.books.map(work=>work.id),[classics[0].id]);
+    for(const term of ['cronica antigua','CRÓNICA ANTIGUA','cro\u0301nica antigua']){
+      const match=await request(classicRoute+'/books?q='+encodeURIComponent(term),{role:null});
+      assert.deepEqual(match.data.books.map(work=>work.id),[classics[0].id]);
+    }
     const hidden=await request(classicRoute+'/books?q='+encodeURIComponent('crónica retenida'),{role:null});
     assert.deepEqual(hidden.data.books,[]);
     const collision=await request('/api/authors/'+name,{role:null});
@@ -138,6 +142,38 @@ try {
     assert.equal(special.data.name,specialName);
     assert.equal(special.data.bio,'Perfil clásico curado.');
     return {legacyConflict:true,profilesSeparated:true,classicPagination:true,hiddenTitlesExcluded:true,encodedNameEditable:true};
+  });
+  await probe('classic-links-and-revision-safety',async()=>{
+    const work=await book("Prueba del historial");
+    const path='/api/books/'+work.id;
+    const recover={expectedRevision:work.revision,expectedDraftRevision:0,asDraft:true};
+    const route=path+'/revisions/'+work.revision+'/restore';
+    assert.equal((await request(route,{role:'reader',method:'POST',body:recover})).status,403);
+    const result=await request(route,{role:'author',method:'POST',body:recover});
+    assert.equal(result.status,200,JSON.stringify(result.data));
+    assert.equal(result.data.restoredToDraft,true);
+    assert.equal(result.data.draft.data.status,'draft');
+    assert.equal((await request(route,{role:'author',method:'POST',body:recover})).status,409);
+    assert.equal((await request(path,{role:'reader'})).data.revision,work.revision);
+    const links='/api/admin/authors/J.%20Luna/works';
+    const profile='/api/authors/classic/J.%20Luna';
+    const {rows:[c]}=await client.query("insert into books(title,author,status,is_classic,gutenberg_id,source_metadata) values('La Ilíada','María Sol','draft',true,900088,$1) returning id",[JSON.stringify({provider:'gutenberg'})]);
+    assert.equal((await request(links,{role:'reader'})).status,403);
+    const list=await request(links+'?q=iliada',{role:'admin'});
+    assert.equal(list.status,200,JSON.stringify(list.data));
+    assert.equal(list.data.books[0].id,c.id);
+    const link=(bookId,linked)=>request(links,{role:'admin',method:'PUT',body:{bookId,linked}});
+    assert.equal((await link(work.id,true)).status,404);
+    assert.equal((await link(c.id,true)).status,200);
+    assert.equal((await request(profile+'/books',{role:null})).data.books.length,0);
+    assert.equal((await request(profile+'?manage=1',{role:'reader'})).status,403);
+    const managed=await request(profile+'?manage=1',{role:'admin'});
+    assert.equal(managed.data.classicName,'J. Luna');
+    assert.equal(managed.data.books[0].author,'María Sol');
+    assert.equal(managed.data.books[0].editorialLink,true);
+    assert.equal((await link(c.id,false)).status,200);
+    assert.equal((await request(profile+'?manage=1',{role:'admin'})).data.books.length,0);
+    return {draftIsolation:true,originalCredit:true};
   });
   await probe('F05-paid-wallet-key-replay',async()=>{
     const packs=(await request('/api/wallet/packs')).data,pack=packs.packs[0],key=randomUUID();

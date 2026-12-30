@@ -1,3 +1,5 @@
+import { hasCapability } from "./principalPermissions"
+import { registerClassicLinks } from "./classicLinks"
 import type { Express, Request, Response } from "express"
 import { and, desc, eq, isNull, sql } from "drizzle-orm"
 import { z } from "zod"
@@ -19,14 +21,17 @@ function activeAuthor(id: number) {
 }
 
 export function registerAuthorRoutes(app: Express) {
+  registerClassicLinks(app)
   const serve = async (req: Request, res: Response, authorId: number | null, name: string, view: AuthorView) => {
     res.setHeader("Cache-Control", "private, no-store")
     const parsed = catalogInput.safeParse(req.query)
     if (!parsed.success) return res.status(400).json({ message: "Filtros del autor inválidos" })
+    const manageClassic = req.query.manage === "1"
+    if (manageClassic && (authorId !== null || !req.isAuthenticated() || !hasCapability(req.user, "manageCatalog"))) return res.status(403).json({ message: "Sin permiso para este perfil" })
     const catalogPage = async () => {
       const limit = parsed.data.limit ?? (view === "profile" ? 100 : 24)
       const rows = await storage.getBooks({
-        authorId, author: authorId === null ? name : undefined, title: parsed.data.q,
+        manageClassic, authorId, author: authorId === null ? name : undefined, title: parsed.data.q,
         before: parsed.data.before, limit: Math.min(100, limit + 1),
       })
       const catalog = rows.slice(0, limit)
@@ -57,8 +62,8 @@ export function registerAuthorRoutes(app: Express) {
     if (authorId !== null && !profile) return res.status(404).json({ message: "Autor no encontrado" })
     if (view === "card") return res.json({ avatar: profile?.avatar || "", frame: profile?.frame || "" })
     const page = await catalogPage()
-    if (!profile && page.books.length === 0) return res.status(404).json({ message: "Autor no encontrado" })
-    const classicName = authorId === null ? page.books[0]?.author || name : undefined
+    if (!profile && page.books.length === 0 && !manageClassic) return res.status(404).json({ message: "Autor no encontrado" })
+    const classicName = authorId === null ? name : undefined
     return res.json({
       name: profile?.name || classicName,
       authorId, isClassicProfile: authorId === null, classicName,
