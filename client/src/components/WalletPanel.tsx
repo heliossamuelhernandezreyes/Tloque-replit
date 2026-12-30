@@ -234,7 +234,9 @@ export default function WalletPanel({ open, onClose, accentColor, accentGlow }: 
             <div className="space-y-2">
               {(packsData?.packs || []).map((p, _index, all) => {
                 const unitPrice = p.cents / 100 / displayTinta(p.tinta)
-                const isBestValue = all.every(other => other.id === p.id || other.cents / displayTinta(other.tinta) > unitPrice)
+                // Compare cents per stored unit without rounding. Tied prices have no winner.
+                const isBestValue = all.length > 1 && all.every(other =>
+                  other.id === p.id || other.cents * p.tinta > p.cents * other.tinta)
                 const locale = LANGUAGE_META[settings.language].locale
                 const totalPrice = new Intl.NumberFormat(locale, {
                   style: "currency", currency: "MXN", maximumFractionDigits: 0,

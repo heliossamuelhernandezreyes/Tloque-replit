@@ -163,6 +163,8 @@ try {
   await walletDialog.waitFor()
   const consent = walletDialog.getByRole("checkbox", { name: /Acepto las condiciones/ })
   await consent.check()
+  await walletDialog.getByRole("button").filter({ hasText: "Entrada" }).waitFor()
+  assert.equal(await walletDialog.getByText("Mejor valor", { exact: true }).count(), 0, "equal per-unit rates must not suggest a discount")
   await Promise.all([
     page.waitForResponse(response => response.url().includes("/api/tokens/quote") && response.url().includes("payWith=tinta") && walletUnits === 15),
     walletDialog.getByRole("button").filter({ hasText: "Entrada" }).click(),
