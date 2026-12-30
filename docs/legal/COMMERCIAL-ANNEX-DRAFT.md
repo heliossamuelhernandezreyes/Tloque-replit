@@ -24,7 +24,7 @@ No transmite derechos morales ni toda la producción futura del creador.
 | Modalidad | Condiciones que deben cerrarse |
 |---|---|
 | Apoyo con copias personales | Tres ejemplares nuevos en total; regalos gratuitos solo con permiso expreso `personalGifts`, sin archivos ni canjes adicionales. |
-| Fabricación comercial | Un ejemplar nuevo y primera distribución por licencia independiente del mecenazgo; identificar edición, editor/impresor, precio público, depósito legal, vendedor y garantías. |
+| Fabricación comercial | Un ejemplar con folio, QR y clave de canje por licencia independiente del mecenazgo. Identificar edición, editor/impresor, precio público, depósito legal, vendedor y garantías. |
 | Descarga | Archivo entregado, copia personal, continuidad y fin del servicio. |
 | Audiolibro | Texto, voz/proveedor, síntesis, almacenamiento, distribución y coste. |
 | Traducción | Idiomas, titular de traducción, revisión, aprobación y reparto aplicable. |
@@ -36,10 +36,11 @@ regla propia. El QR no es un certificado de derechos de una autoridad.
 
 ## Cuenta económica por producto
 
-El mecenazgo con Tinta nueva usa libro/saga 90% de la base editorial de $20
-($18) y cuento 50% de la base de $10 ($5). El pago directo es $35/$17.50
-para libro y $20/$6 para cuento. La licencia comercial independiente cuesta
-240 Tintas o $30 directos, con regalía fija de $18 por ejemplar cuando se
+Para `2026-12-30.2` el apoyo a libro o saga cuesta 200 Tintas o $20 MXN
+y el de cuento cuesta 100 Tintas o $10 MXN. Con Tinta nueva, el titular recibe $18
+por libro o saga (90%) y $5 por cuento (50%). Con tarjeta recibe $10 por libro
+o saga (50%) y $3 por cuento (30%) a los precios indicados. La licencia comercial independiente cuesta
+200 Tintas o $20 MXN y cubre un solo ejemplar con una regalía fija de $18 cuando se
 financia íntegramente con Tinta nueva pagada o tarjeta. El acuerdo final
 debe conservar una tabla comprensible que detalle precio final, IVA/tratamiento,
 base exacta del porcentaje, comisiones, costes asumidos por cada parte y
@@ -51,8 +52,8 @@ respalda cada ingreso y qué pagos quedan pendientes de conciliación. La base d
 reparto, facturación, residencia fiscal y retenciones deben revisarse con contador
 antes del primer cargo. Este borrador no los determina por omisión.
 
-La política aprobada atribuye proporcionalmente el efectivo del saldo pagado
-nuevo, incluido el sobreprecio del paquete, sin aumentar la regalía editorial.
+El sistema atribuye proporcionalmente el efectivo del saldo pagado y conserva
+el respaldo real de recargas anteriores sin aumentar la regalía editorial.
 No vende bonos nuevos. Solo el fondo histórico mantiene la regla de efectivo
 primero hasta el nominal; una parte histórica sin respaldo puede devengar cero
 y debe identificarse expresamente. En licencia comercial, esa parte conserva

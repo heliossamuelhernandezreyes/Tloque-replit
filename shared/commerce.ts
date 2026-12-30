@@ -1,10 +1,10 @@
 import { displayTinta, planTintaDebit, proportionalCents, type TintaFunding } from "./tinta.ts"
 
 /** The economic policy is shared by quotes, receipts and the author agreement. */
-export const COMMERCE_VERSION = "2026-12-30.1"
+export const COMMERCE_VERSION = "2026-12-30.2"
 export const COMMERCIAL_AUTHOR_CENTS = 1800
 export const CARD_AUTHOR_SHARE_BPS = 5000
-const FROZEN_SETTLEMENT_VERSIONS = ["2026-11-01.1", "2026-11-03.1", "2026-11-03.2", "2026-11-09.1", COMMERCE_VERSION]
+const FROZEN_SETTLEMENT_VERSIONS = ["2026-11-01.1", "2026-11-03.1", "2026-11-03.2", "2026-11-09.1", "2026-12-30.1", COMMERCE_VERSION]
 export const TINTA_UNIT_CENTS = 200
 export const TINTA_ALLOCATION = "paid-proportional-legacy-cash-first-v2" as const
 
@@ -81,7 +81,7 @@ export function settlementWindow(createdAt: Date | string, economics: Partial<Ec
 export function commercialText(input: {
   operator: { name: string; address: string; privacyEmail: string; phone: string }
   bookId: number; title: string; author: string; workHash: string; authorShareBps: number
-  supportUnits: number; supportMoneyCents?: number; directAuthorShareBps?: number; saleUnits?: number; saleMoneyCents?: number; saleAuthorShareBps?: number; saleAuthorFixedCents?: number; cardAuthorShareBps?: number; holdDays: number; minimumCents: number
+  supportUnits: number; supportMoneyCents?: number; directAuthorShareBps: number; saleUnits?: number; saleMoneyCents?: number; saleAuthorShareBps?: number; saleAuthorFixedCents?: number; cardAuthorShareBps?: number; holdDays: number; minimumCents: number
 }) {
   const i = input, share = i.authorShareBps / 100
   return `Acuerdo comercial de edición · ${COMMERCE_VERSION}
@@ -98,7 +98,7 @@ Licencia comercial independiente: ${displayTinta(i.saleUnits ?? 10)} Tintas o ${
 
 El fabricante/vendedor cubre impresión, encuadernación, merma, embalaje, envío y su propio cobro e impuestos; esos gastos no se descuentan de la regalía pactada. Antes de vender deben identificarse editor e impresor, edición, formato, tirada autorizada, ISBN cuando proceda, créditos, precio público aplicable y responsable del depósito legal. La licencia no exime de esos requisitos ni autoriza desconocer el precio único; la revisión de la edición debe documentarlos. El precio de la licencia no es el precio del libro físico. Tloque solo cobra esta licencia salvo contrato distinto.
 
-Reparto del mecenazgo: con Tinta nueva pagada, ${share}% de la base editorial de ${money(i.supportUnits * TINTA_UNIT_CENTS)} corresponde al titular (${money(splitCents(i.supportUnits * TINTA_UNIT_CENTS, i.authorShareBps).authorCents)}). Con tarjeta: ${(i.directAuthorShareBps ?? i.authorShareBps) / 100}% del precio directo. Licencia comercial: regalía fija de ${money(i.saleAuthorFixedCents ?? COMMERCIAL_AUTHOR_CENTS)} por ejemplar con tarjeta o Tinta nueva pagada, con independencia de la recarga utilizada. La parte financiada con créditos históricos conserva ${(i.saleAuthorShareBps ?? 7500) / 100}% del efectivo atribuido a esa parte, incluso cero cuando no existe respaldo. Una operación mixta suma la fracción de regalía fija cubierta por Tinta nueva y la parte histórica, sin reducir silenciosamente una regalía prometida sobre efectivo nuevo. Este importe comercial se pacta por separado del mecenazgo. Cada desglose fija centavos exactos del titular y Tloque antes de pagar.
+Reparto del mecenazgo: con Tinta nueva pagada, ${share}% de la base editorial de ${money(i.supportUnits * TINTA_UNIT_CENTS)} corresponde al titular (${money(splitCents(i.supportUnits * TINTA_UNIT_CENTS, i.authorShareBps).authorCents)}). Con tarjeta: ${i.directAuthorShareBps / 100}% del precio directo (${money(splitCents(i.supportMoneyCents ?? i.supportUnits * TINTA_UNIT_CENTS, i.directAuthorShareBps).authorCents)}). Licencia comercial: regalía fija de ${money(i.saleAuthorFixedCents ?? COMMERCIAL_AUTHOR_CENTS)} por ejemplar con tarjeta o Tinta nueva pagada, con independencia de la recarga utilizada. La parte financiada con créditos históricos conserva ${(i.saleAuthorShareBps ?? 7500) / 100}% del efectivo atribuido a esa parte, incluso cero cuando no existe respaldo. Una operación mixta suma la fracción de regalía fija cubierta por Tinta nueva y la parte histórica, sin reducir silenciosamente una regalía prometida sobre efectivo nuevo. Este importe comercial se pacta por separado del mecenazgo. Cada desglose fija centavos exactos del titular y Tloque antes de pagar.
 
 Tarjetas de precio fijo: solo se venden con autorización de coleccionables, monetización, edición digital permanente y descarga. Incluyen la tarjeta y la edición digital identificada, sin folios de impresión adicionales. El titular fija el precio en Tintas; ${(i.cardAuthorShareBps ?? CARD_AUTHOR_SHARE_BPS) / 100}% del efectivo real atribuido al gasto corresponde al titular y el resto a Tloque. Esta base incluye el efectivo consumido de la recarga y conserva el reparto previo de tarjetas; no es el reparto editorial del mecenazgo. El comprador ve y acepta los importes exactos antes del débito.
 

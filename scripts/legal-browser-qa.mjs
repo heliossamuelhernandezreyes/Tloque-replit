@@ -23,7 +23,7 @@ page.setDefaultTimeout(20_000)
 const errors = [], submissions = []
 let publicationReady = true
 let commercialAccepted = false
-const commercialDocument = { text: commercialText({ operator: { name: "Operador simulado", address: "Domicilio simulado", privacyEmail: "contacto@fixture.mx", phone: "8180000000" }, bookId: 123, title: "Obra simulada", author: "Titular simulado", workHash: "c".repeat(64), authorShareBps: 9000, supportUnits: 10, holdDays: 30, minimumCents: 10000 }) }
+const commercialDocument = { text: commercialText({ operator: { name: "Operador simulado", address: "Domicilio simulado", privacyEmail: "contacto@fixture.mx", phone: "8180000000" }, bookId: 123, title: "Obra simulada", author: "Titular simulado", workHash: "c".repeat(64), authorShareBps: 9000, directAuthorShareBps: 5000, supportUnits: 10, holdDays: 30, minimumCents: 10000 }) }
 page.on("pageerror", error => errors.push(error.message))
 const fixtureHtml = await vite.transformIndexHtml("/legal-fixture", '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div>')
 await context.route("**/*", route => {
@@ -48,7 +48,7 @@ await context.route("**/*", route => {
     const kind = url.searchParams.get("kind") === "sale" ? "sale" : "support"
     const price = DEFAULT_PRICES[kind]
     return route.fulfill({ json: { hash: (provider === "tinta" ? "d" : "e").repeat(64), canPay: true, economics: economicQuote({ bookId: 123, workHash: "c".repeat(64), agreementId: 1, agreementHash: "f".repeat(64), kind, provider, currency: "mxn", units: price.tinta, nominalCents: provider === "tinta" ? price.tinta * 200 : price.cents,
-      availableBackingCents: 4000, walletFunding: { legacyUnits: 0, legacyCents: 0, paidUnits: 20, paidCents: 4000 }, authorShareBps: kind === "sale" ? 7500 : 9000, ...(kind === "sale" ? { fixedAuthorCents: 1800 } : {}), holdDays: 30, minimumCents: 10000 }) } })
+      availableBackingCents: 4000, walletFunding: { legacyUnits: 0, legacyCents: 0, paidUnits: 20, paidCents: 4000 }, authorShareBps: kind === "sale" ? 7500 : provider === "tinta" ? 9000 : 5000, ...(kind === "sale" ? { fixedAuthorCents: 1800 } : {}), holdDays: 30, minimumCents: 10000 }) } })
   }
   if (url.pathname === "/api/commercial/agreements/123") return route.fulfill({ json: { hash: "f".repeat(64), document: commercialDocument, receipt: commercialAccepted ? { accepted_at: "2026-11-01T12:00:00Z" } : null } })
   if (url.pathname === "/api/commercial/agreements/123/accept") {
@@ -138,6 +138,8 @@ try {
   await page.getByRole("button", { name: /Ser mecenas/ }).click()
   const pay = page.getByRole("button", { name: /Con tarjeta/ })
   assert.equal(await pay.isDisabled(), true)
+  await page.getByTestId("money-breakdown").waitFor()
+  assert.match(await page.getByTestId("money-breakdown").innerText(), /titular \$10\.00 MXN/)
   await page.getByTestId("tinta-breakdown").waitFor()
   assert.match(await page.getByTestId("tinta-breakdown").innerText(), /titular \$18\.00 MXN/)
   await page.getByRole("checkbox", { name: /Leí y acepto/ }).check()

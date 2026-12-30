@@ -1,4 +1,4 @@
-import { editionPrice, SUPPORT_BPS } from "@shared/pricing"
+import { editionPrice, SUPPORT_BPS, DIRECT_SUPPORT_BPS } from "@shared/pricing"
 // Pagos de tokens — Stripe Checkout SIN SDK (API REST directa).
 // El modo beta gratuito exige una decisión explícita en producción. La ausencia
 // accidental de Stripe nunca debe convertirse en moneda o tokens gratis.
@@ -45,8 +45,9 @@ export { DEFAULT_PRICES as PRICES } from "@shared/pricing"
 export const AUTHOR_SHARE_BOOK  = SUPPORT_BPS.book / 10_000         // libros: 90% al autor
 export const AUTHOR_SHARE_STORY = SUPPORT_BPS.story / 10_000         // cuentos: 50/50
 
-export function authorShareFor(kind: "support" | "sale", book: any, _payWith: "money" | "tinta") {
+export function authorShareFor(kind: "support" | "sale", book: any, payWith: "money" | "tinta") {
   if (kind === "sale") return 0.75 // legacy-funded fractions only; new funds/card use fixedAuthorCents
+  if (payWith === "money") return (isStory(book) ? DIRECT_SUPPORT_BPS.story : DIRECT_SUPPORT_BPS.book) / 10_000
   return isStory(book) ? AUTHOR_SHARE_STORY : AUTHOR_SHARE_BOOK
 }
 

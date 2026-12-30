@@ -16,3 +16,4 @@ export function editionPrice(kind: "support" | "sale", story: boolean) {
   return { ...(kind === "support" && story ? STORY_SUPPORT : DEFAULT_PRICES[kind]), isStory: story }
 }
 export const SUPPORT_BPS = { book: 9000, story: 5000 } as const
+export const DIRECT_SUPPORT_BPS = { book: 5000, story: 3000 } as const

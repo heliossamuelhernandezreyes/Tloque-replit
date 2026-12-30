@@ -232,6 +232,12 @@ try {
     const missing = await request('/api/tokens/acquire', { role: 'reader', method: 'POST', headers: { 'Idempotency-Key': key() }, body: { bookId: book.id, kind: 'support', payWith: 'money' } });
     assert.equal(missing.status, 428);
     const owned = await paidToken('reader', 'support');
+    assert.equal(owned.amount_cents, 2000);
+    assert.equal(owned.purchase_terms.economics.authorCents, 1000);
+    assert.equal(owned.purchase_terms.economics.platformCents, 1000);
+    const { rows: [direct] } = await client.query('select * from author_earnings where order_id=$1', [owned.id]);
+    assert.equal(direct.author_cents, 1000);
+    assert.equal(direct.platform_cents, 1000);
     assert.equal(owned.token.copies.length, 3);
     const orderStatus = await request('/api/tokens/orders/' + owned.id, { role: 'reader' });
     assert.equal(orderStatus.status, 200); assert.equal(orderStatus.data.status, 'paid');
