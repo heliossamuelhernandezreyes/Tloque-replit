@@ -16,6 +16,9 @@ export interface Settings {
   visualQuality: VisualQuality
   orbTheme: OrbTheme
   readingMode:     ReadingMode
+  readingFace:     "lora" | "classic" | "sans"
+  readingWidth:    "narrow" | "regular" | "wide"
+  readingIndent:   boolean
   fontSize:        FontSize
   orbSounds:       boolean
   soundVolume:     number
@@ -44,6 +47,7 @@ function prefersReducedMotion(): boolean {
 
 export const DEFAULTS: Settings = {
   visualQuality: "auto", orbTheme: "singularity",
+  readingFace: "lora", readingWidth: "regular", readingIndent: false,
   readingMode:     "night", fontSize:        "medium", orbSounds:       true,
   soundVolume:     0.8,
   musicEnabled:    true,
@@ -648,13 +652,13 @@ export const READING_MODE_HEADER_TEXT: Record<ReadingMode, string> = {
   night: "#c8c5c0", twilight: "#cbbfd0", dawn: "#4a4038",
 }
 export const FONT_SIZE_PX: Record<FontSize, number> = {
-  small: 15, medium: 17, large: 20,
+  small: 16, medium: 18, large: 21,
 }
 export const FONT_SIZE_LABELS: Record<FontSize, string> = {
   small: "Pequeña", medium: "Normal", large: "Grande",
 }
 export const LINE_SPACING_VALUE: Record<LineSpacing, number> = {
-  compact: 1.65, normal: 2.10, relaxed: 2.60,
+  compact: 1.55, normal: 1.82, relaxed: 2.15,
 }
 
 // ── PERSISTENCIA ─────────────────────────────────────────
@@ -675,6 +679,9 @@ function load(): Settings {
       visualQuality: normalizeVisualQuality(parsed.visualQuality),
       orbTheme: parsed.orbTheme === "fluorescent-rose" ? "fluorescent-rose" : "singularity",
       readingMode: readingModes.includes(parsed.readingMode as ReadingMode) ? parsed.readingMode as ReadingMode : DEFAULTS.readingMode,
+      readingFace: parsed.readingFace === "classic" || parsed.readingFace === "sans" ? parsed.readingFace : "lora",
+      readingWidth: parsed.readingWidth === "narrow" || parsed.readingWidth === "wide" ? parsed.readingWidth : "regular",
+      readingIndent: parsed.readingIndent === true,
       fontSize: fontSizes.includes(parsed.fontSize as FontSize) ? parsed.fontSize as FontSize : DEFAULTS.fontSize,
       orbSounds: typeof parsed.orbSounds === "boolean" ? parsed.orbSounds : DEFAULTS.orbSounds,
       soundVolume: numberInUnitRange(parsed.soundVolume, DEFAULTS.soundVolume),

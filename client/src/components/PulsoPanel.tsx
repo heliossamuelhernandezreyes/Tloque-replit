@@ -1,3 +1,4 @@
+import { lastReadingPath } from "@shared/reading-place"
 import AccessibleDialog from "./AccessibleDialog"
 import { accountStorage as localStorage, accountSessionStorage as sessionStorage } from "@/lib/account-context"
 import { motion } from "framer-motion"
@@ -360,7 +361,7 @@ export default function PulsoPanel({ open, onClose }: Props) {
                   )}
 
                   {/* ── RETOMAR ── */}
-                  {localStorage.getItem("lastReading") && (
+                  {lastReadingPath(localStorage) && (
                     <div>
                       <p className="text-xs text-zinc-400 uppercase tracking-widest font-sans mb-3">
                         Retomar
@@ -368,7 +369,7 @@ export default function PulsoPanel({ open, onClose }: Props) {
                       <motion.button
                         whileTap={{ scale: 0.97 }}
                         onClick={() => {
-                          const last = localStorage.getItem("lastReading")
+                          const last = lastReadingPath(localStorage)
                           if (last) { setLocation(last); onClose() }
                         }}
                         className="w-full flex items-center gap-3 px-4 py-3.5 rounded-2xl"

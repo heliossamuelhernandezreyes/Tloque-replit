@@ -10,6 +10,8 @@ interface OrbGestureOptions {
   holdShort?: () => void   // 650 ms
   holdLong?:  () => void   // 1.4 s — se activa AUNQUE holdShort ya haya disparado
   doubleTap?: () => void
+  // Opt in only when the single action would invalidate a second tap.
+  exclusiveDoubleTap?: boolean
 }
 
 export default function useOrbGestures({
@@ -17,8 +19,12 @@ export default function useOrbGestures({
   holdShort,
   holdLong,
   doubleTap,
+  exclusiveDoubleTap = false,
 }: OrbGestureOptions) {
 
+  const pendingTap = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const second = useRef(false)
+  const pointer = useRef<number | null>(null)
   const startTime      = useRef<number>(0)
   const lastTap        = useRef<number>(0)
   const timerShort     = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -32,7 +38,18 @@ export default function useOrbGestures({
     if (timerLong.current)  { clearTimeout(timerLong.current);  timerLong.current  = null }
   }
 
+  function cancelTap() {
+    if (pendingTap.current !== null) clearTimeout(pendingTap.current)
+    pendingTap.current = null
+  }
+
   function onDown(event?: ReactPointerEvent) {
+    if (exclusiveDoubleTap) {
+      if (event && (!event.isPrimary || event.button !== 0)) return
+      pointer.current = event?.pointerId ?? 0
+      second.current = pendingTap.current !== null
+      cancelTap()
+    }
     clearTimers()
     startTime.current = Date.now()
     didHold.current   = false
@@ -57,6 +74,7 @@ export default function useOrbGestures({
   }
 
   function onMove(event: ReactPointerEvent) {
+    if (exclusiveDoubleTap && pointer.current !== event.pointerId) return
     const dx = event.clientX - startPoint.current.x
     const dy = event.clientY - startPoint.current.y
     if (Math.hypot(dx, dy) > 14) {
@@ -66,6 +84,8 @@ export default function useOrbGestures({
   }
 
   function onUp(event?: ReactPointerEvent) {
+    if (exclusiveDoubleTap && pointer.current !== (event?.pointerId ?? 0)) return
+    pointer.current = null
     clearTimers()
     try {
       if (event?.currentTarget.hasPointerCapture(event.pointerId)) {
@@ -77,6 +97,19 @@ export default function useOrbGestures({
 
     const duration = Date.now() - startTime.current
     if (duration >= 300) return
+
+    if (exclusiveDoubleTap) {
+      if (second.current) {
+        second.current = false
+        doubleTap?.()
+      } else {
+        pendingTap.current = setTimeout(() => {
+          pendingTap.current = null
+          tap?.()
+        }, 280)
+      }
+      return
+    }
 
     const now = Date.now()
     if (now - lastTap.current < 280) {
@@ -90,6 +123,10 @@ export default function useOrbGestures({
   }
 
   function onCancel(event?: ReactPointerEvent) {
+    // Touch devices emit pointerleave after a normal pointerup.
+    if (exclusiveDoubleTap && pointer.current !== (event?.pointerId ?? 0)) return
+    pointer.current = null
+    second.current = false
     clearTimers()
     didHold.current    = false
     cancelled.current  = true
@@ -110,10 +147,19 @@ export default function useOrbGestures({
   function onKeyDown(event: ReactKeyboardEvent) {
     if (event.repeat || (event.key !== "Enter" && event.key !== " ")) return
     event.preventDefault()
-    tap?.()
+    cancelTap()
+    if (exclusiveDoubleTap && event.shiftKey && event.key === "Enter") doubleTap?.()
+    else tap?.()
   }
 
-  useEffect(() => clearTimers, [])
+  useEffect(() => {
+    const reset = () => { clearTimers(); cancelTap(); pointer.current = null; second.current = false }
+    if (exclusiveDoubleTap) window.addEventListener("blur", reset)
+    return () => {
+      reset()
+      if (exclusiveDoubleTap) window.removeEventListener("blur", reset)
+    }
+  }, [exclusiveDoubleTap])
 
   return {
     onPointerDown:   onDown,

@@ -66,6 +66,8 @@ async function setup() {
     else if (url.pathname === "/api/books/123/draft") {
       if (method === "PUT") { const payload = route.request().postDataJSON(); state.cloud.push(payload.data); data = { draft: { draftRevision: state.cloud.length } } }
       else data = { draft: null }
+    } else if (url.pathname === "/api/books/456") {
+      data = { ...work, id: 456, title: "Otro libro", chapters: [{ title: "Primero", content: chapter }, { title: "Segundo", content: "OTRA LECTURA. " + chapter }] }
     } else if (url.pathname === "/api/books/123") {
       if (method === "DELETE") return route.fulfill({ status: state.failDelete ? 500 : 204, ...(state.failDelete ? { json: { message: "Fallo de prueba" } } : {}) })
       if (state.bookDelay) await new Promise(r => setTimeout(r, state.bookDelay))
@@ -244,6 +246,102 @@ try {
     await chooser.selectOption("0")
     await page.locator('[data-chapter-key="123:0"] [data-tloque-paragraph]').first().waitFor()
     await page.waitForFunction(() => location.pathname === "/read/123/1")
+    await context.close()
+  })
+
+  await scenario("V19 bookmark, reflow, reload and independent right orb / title resume", async () => {
+    const { page, context, state } = await setup()
+    state.readWork = { ...work, chapters: [
+      { title: "La noche", content: Array.from({ length: 140 }, (_, i) => `Pasaje ${i}. ${chapter.slice(0, 145)}`).join("\n\n") },
+      { title: "El último jardín", content: chapter.repeat(2) },
+    ] }
+    const scroll = page.getByTestId("reader-scroll")
+    const index = page.getByTestId("reader-index")
+    const mark = page.getByTestId("reader-mark")
+    const prism = page.getByTestId("orb-right")
+    const atPassage = () => page.waitForFunction(() => {
+      const root = document.querySelector('[data-testid="reader-scroll"]')
+      const p = root?.querySelector('[data-tloque-paragraph="79"]')
+      if (!p || !root) return false
+      const y = root.getBoundingClientRect().top + 108
+      return p.getBoundingClientRect().top <= y + 1 && p.getBoundingClientRect().bottom > y
+    })
+    await page.goto(origin + "/read/456/2")
+    await page.getByText(/^OTRA LECTURA/).first().waitFor()
+    await navigate(page, "/read/123/1")
+    await page.locator('[data-tloque-paragraph="79"]').waitFor()
+    await scroll.evaluate(root => {
+      const p = root.querySelector('[data-tloque-paragraph="79"]')
+      root.scrollTop += p.getBoundingClientRect().top - root.getBoundingClientRect().top - 95
+    })
+    await atPassage()
+    await mark.click()
+    assert.equal(await mark.getAttribute("aria-pressed"), "true")
+    await index.click()
+    const dialog = page.getByRole("dialog")
+    await dialog.getByRole("searchbox").fill("ultimo jardin")
+    await dialog.getByRole("button", { name: /último jardín/i }).click()
+    await page.waitForURL("**/read/123/2")
+    await index.click()
+    await page.getByTestId("reader-marks").click()
+    await page.getByTestId("reader-jump-mark").click()
+    await atPassage()
+    await page.reload()
+    await atPassage()
+    await page.getByRole("button", { name: "Lectura", exact: true }).click()
+    await dialog.getByRole("button", { name: "Inter", exact: true }).click()
+    await dialog.getByRole("button", { name: "Grande", exact: true }).click()
+    await page.keyboard.press("Escape")
+    await atPassage()
+    await page.screenshot({ path: resolve(output, "reader-bookmark.png") })
+    // A synopsis never becomes the last reading until the reader opens it.
+    await navigate(page, "/book/456")
+    await page.getByTestId("book-resume").waitFor()
+    await prism.waitFor()
+    const visited = []
+    page.on("framenavigated", frame => { if (frame === page.mainFrame()) visited.push(new URL(frame.url()).pathname) })
+    await prism.dblclick({ delay: 35 })
+    await atPassage()
+    assert.equal(visited.includes("/"), false, "double click must not trigger the single-tap route")
+    await navigate(page, "/book/456")
+    assert.match(await page.getByTestId("book-resume").innerText(), /retomar/i)
+    assert.equal(await prism.getAttribute("aria-pressed"), "false")
+    await page.getByTestId("book-resume").click()
+    await page.getByText(/^OTRA LECTURA/).first().waitFor()
+    assert.equal(new URL(page.url()).pathname, "/read/456/2")
+    await navigate(page, "/book/123")
+    assert.match(await page.getByTestId("book-resume").innerText(), /retomar/i)
+    await prism.waitFor()
+    const rect = await prism.boundingBox()
+    for (let i = 0; i < 2; i++) await page.touchscreen.tap(rect.x + rect.width / 2, rect.y + rect.height / 2)
+    await page.getByText(/^OTRA LECTURA/).first().waitFor()
+    assert.equal(new URL(page.url()).pathname, "/read/456/2")
+    await navigate(page, "/book/123")
+    await page.getByTestId("book-resume").click()
+    await atPassage()
+    await mark.click()
+    assert.equal(await mark.getAttribute("aria-pressed"), "false")
+    await context.close()
+  })
+
+  await scenario("right orb single tap, hold and no previous reading", async () => {
+    const { page, context } = await setup()
+    await page.goto(origin + "/book/123")
+    const orb = page.getByTestId("orb-right")
+    await orb.dblclick()
+    await page.getByText(/Todavía no has empezado una lectura/).first().waitFor()
+    assert.equal(new URL(page.url()).pathname, "/book/123")
+    assert.equal(await orb.getAttribute("aria-pressed"), "false")
+    await orb.tap()
+    await page.waitForURL(origin + "/")
+    await page.waitForFunction(() => document.querySelector('[data-testid="orb-right"]')?.getAttribute("aria-pressed") === "true")
+    const box = await orb.boundingBox()
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    try { await page.getByRole("dialog", { name: /Tu Pulso/i }).waitFor() }
+    finally { await page.mouse.up() }
+    await page.keyboard.press("Escape")
+    assert.equal(await orb.getAttribute("aria-pressed"), "true")
     await context.close()
   })
 

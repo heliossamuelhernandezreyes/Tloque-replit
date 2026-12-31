@@ -13,7 +13,7 @@ const vite = await createServer({ server: { host: "127.0.0.1", port: 4186, stric
 await vite.listen()
 const browser = await chromium.launch({ headless: true })
 const checks = [], errors = []
-const context = await browser.newContext()
+const context = await browser.newContext({ locale: "es-MX" })
 context.setDefaultTimeout(15_000)
 await context.route("**/*", route => {
   const url = new URL(route.request().url())
@@ -120,11 +120,16 @@ try {
   await offline.getByRole("button", { name: /Descarga de B/ }).click()
   await offline.getByText("Texto conservado sin conexión.", { exact: false }).waitFor()
   assert.equal(await offline.evaluate(() => window.offlineLeak), undefined)
+  await offline.getByTestId("reader-mark").click()
+  await offline.getByRole("button", { name: "Mis descargas", exact: true }).click()
+  await offline.getByRole("button", { name: /Descarga de B/ }).click()
+  assert.equal(await offline.getByTestId("reader-mark").getAttribute("aria-pressed"), "true")
   await offline.getByRole("button", { name: "Marcar lectura como terminada", exact: true }).click()
   const progress = await offline.evaluate(async () => {
     const { accountContext, accountStorage } = await import("/src/lib/account-context.ts")
     let blocked = false
     try { await accountContext.request("/api/admin/payouts") } catch { blocked = true }
+    if (accountStorage.getItem("lastReading") !== "/read/81/1") throw new Error("Offline resume path missing")
     return { id: accountContext.id, completed: accountStorage.getItem("reading_completed_81"), updated: Number(accountStorage.getItem("reading_updated_81")), blocked }
   })
   assert.equal(progress.id, "502"); assert.equal(progress.completed, "true"); assert.ok(progress.updated > 0); assert.equal(progress.blocked, true)

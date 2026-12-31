@@ -1,3 +1,4 @@
+import { resumeStatus } from "@shared/reading-place"
 import { authorPath } from "@shared/author-path"
 import { accountStorage as localStorage, accountFetch as fetch } from "@/lib/account-context"
 import { useRoute, useLocation, useSearch } from "wouter"
@@ -226,21 +227,13 @@ export default function BookPage() {
     } finally { setIsDownloading(false) }
   }
 
+  const timeRead = book ? readingTime(book) : ""
+  const chapterCount = book?.chapters?.length || (book?.content ? 1 : 0)
+  const { chapter, started: hasSavedProgress, percent: readProgress } = resumeStatus(localStorage, book || { id }, chapterCount)
   function startReading() {
-    const savedChapter = localStorage.getItem(`reading_chapter_${id}`)
-    const chapter = savedChapter ? Number(savedChapter) : 0
     setLocation(`/read/${id}/${chapter + 1}`)
   }
 
-  const timeRead     = book ? readingTime(book) : ""
-  const chapterCount = book?.chapters?.length || (book?.content ? 1 : 0)
-  const hasSavedProgress = !!localStorage.getItem(`reading_chapter_${id}`)
-    && Number(localStorage.getItem(`reading_chapter_${id}`)) > 0
-  const readProgress = (() => {
-    if (!chapterCount) return 0
-    const savedCh = Number(localStorage.getItem(`reading_chapter_${id}`) || 0)
-    return Math.min(100, Math.round((savedCh / chapterCount) * 100))
-  })()
   const shownCover = coverFor(book, user?.id)
   const isPremiumView = showingPremium(book, user?.id)
   const hasImage = !!shownCover && !imgFailed
@@ -506,6 +499,7 @@ export default function BookPage() {
             <motion.button
               whileHover={{ scale: 1.015 }}
               whileTap={{ scale: 0.975 }}
+              data-testid="book-resume"
               onClick={startReading}
               className="relative w-full py-4 rounded-2xl font-semibold text-sm tracking-wide font-sans overflow-hidden"
               style={isClassic ? {

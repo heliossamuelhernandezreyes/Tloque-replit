@@ -1,3 +1,5 @@
+import { lastReadingPath } from "@shared/reading-place"
+import { useToast } from "@/hooks/use-toast"
 import { accountStorage as localStorage } from "@/lib/account-context"
 import { lazy, Suspense, useState, useRef, useEffect, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react"
 import { createPortal } from "react-dom"
@@ -19,11 +21,6 @@ function storedList(key: string): any[] {
     const value = JSON.parse(localStorage.getItem(key) || "[]")
     return Array.isArray(value) ? value : []
   } catch { return [] }
-}
-
-function storedValue(key: string): string | null {
-  try { return localStorage.getItem(key) }
-  catch { return null }
 }
 
 type BookSuggestion = {
@@ -533,15 +530,26 @@ export default function OrbSystem() {
     holdLong: () => {},
   })
 
+  const { toast } = useToast()
+  const prismHint = settings.language === "es"
+    ? "Doble toque para retomar la última lectura. Mantén pulsado para abrir Tu Pulso."
+    : "Double-tap to resume your last reading. Hold for Your Pulse."
   const triangle = useOrbGestures({
+    exclusiveDoubleTap: true,
     tap: () => {
       toggleFilter(); play("orb_tap")
       vibrate(8)
       if (location !== "/") setLocation("/")
     },
     doubleTap: () => {
-      const last = storedValue("lastReading")
-      if (last) { play("navigate"); setLocation(last) }
+      const last = lastReadingPath(localStorage)
+      if (!last) {
+        toast({ title: settings.language === "es" ? "Todavía no has empezado una lectura en este dispositivo." : "No recent reading on this device." })
+        return
+      }
+      play("navigate")
+      vibrate(8)
+      setLocation(last)
     },
     holdShort: () => {
       play("orb_tap")
@@ -678,6 +686,10 @@ export default function OrbSystem() {
           whileTap={{ scale: 0.78 }}
           className="absolute flex items-center justify-center rounded-full outline-none focus-visible:ring-1 focus-visible:ring-white/35"
           style={{ width: 48, height: 48, touchAction: "none", willChange: searchMode ? "transform" : "auto" }}
+          data-testid="orb-right"
+          title={prismHint}
+          aria-description={prismHint}
+          aria-keyshortcuts="Shift+Enter"
           aria-label={t("onlyStories")}
           aria-pressed={filterActive}
         >

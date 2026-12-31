@@ -1,3 +1,4 @@
+import { resumeStatus } from "@shared/reading-place"
 import { authorPath } from "@shared/author-path"
 import { readingProgress } from "@shared/reading-progress"
 import { accountStorage as localStorage } from "@/lib/account-context"
@@ -17,6 +18,8 @@ interface BookCardProps {
   genre?:          string
   isSaved?:        boolean
   isClassic?:      boolean
+  revision?: number | null
+  acquiredEditionId?: number | string | null
   chapterCount?: number
   chapters?: unknown[]
   publicationYear?: number
@@ -24,7 +27,7 @@ interface BookCardProps {
   showAuthor?:     boolean
 }
 
-export function BookCard({ id, title, author, authorId, coverUrl, genre, isClassic, type, chapterCount, chapters, showAuthor = true }: BookCardProps) {
+export function BookCard({ id, title, author, authorId, coverUrl, genre, isClassic, type, revision, acquiredEditionId, chapterCount, chapters, showAuthor = true }: BookCardProps) {
   const [imgFailed,     setImgFailed]     = useState(false)
   const [readProgress,  setReadProgress]  = useState<number | null>(null)
   const [readingChapter, setReadingChapter] = useState<number | null>(null)
@@ -37,11 +40,12 @@ export function BookCard({ id, title, author, authorId, coverUrl, genre, isClass
   useEffect(() => {
     try {
       const raw = localStorage.getItem(`reading_chapter_${id}`)
-      const savedChapter = Number(raw || 0)
-      setReadingChapter(raw !== null ? savedChapter : null)
-      setReadProgress(readingProgress(savedChapter, chapterCount ?? chapters?.length, localStorage.getItem(`reading_completed_${id}`) === "true"))
+      const total = chapterCount ?? chapters?.length
+      const status = resumeStatus(localStorage, { id, revision, acquiredEditionId }, total ?? 0)
+      setReadingChapter(raw !== null ? (total ? status.chapter : Number(raw) || 0) : null)
+      setReadProgress(total ? status.percent : readingProgress(status.chapter, total, status.completed))
     } catch {}
-  }, [id, chapterCount, chapters?.length])
+  }, [id, revision, acquiredEditionId, chapterCount, chapters?.length])
 
   return (
       <motion.div

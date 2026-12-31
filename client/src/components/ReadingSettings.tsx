@@ -1,15 +1,41 @@
 import AccessibleDialog from "./AccessibleDialog"
 import { useSettings, READING_MODE_BG, READING_MODE_TEXT } from "@/context/SettingsContext"
+import { readerCopy, readerFonts, readerType } from "@/lib/reader-design"
 import { X } from "lucide-react"
+import "./reader.css"
 
-export default function ReadingSettings({ open, onClose }: { open: boolean; onClose: () => void }) {
+export default function ReadingSettings({ open, onClose, sample }: { open: boolean; onClose: () => void; sample?: string }) {
   const { settings, updateSetting, t } = useSettings()
-  return <AccessibleDialog open={open} onClose={onClose} title={t("sectionReading")} className="max-w-lg">
-    <header className="flex shrink-0 items-center justify-between p-5"><h2 className="text-lg">{t("sectionReading")}</h2><button aria-label={t("closeAction")} className="grid min-h-11 min-w-11 place-items-center rounded-full border border-white/25" onClick={onClose}><X size={20} /></button></header>
-    <div className="min-h-0 space-y-6 overflow-y-auto px-5 pb-5">
-      <fieldset><legend className="mb-2 text-sm text-zinc-200">{t("backgroundLabel")}</legend><div className="grid grid-cols-3 gap-2">{(["night", "twilight", "dawn"] as const).map(mode => <button key={mode} className="min-h-11 rounded-xl border px-2 py-3 text-sm aria-pressed:ring-2 aria-pressed:ring-violet-300" aria-pressed={settings.readingMode === mode} onClick={() => updateSetting("readingMode", mode)} style={{ background: READING_MODE_BG[mode], color: READING_MODE_TEXT[mode] }}>{t(`reading${mode[0].toUpperCase()}${mode.slice(1)}`)}</button>)}</div></fieldset>
-      <fieldset><legend className="mb-2 text-sm text-zinc-200">{t("textSize")}</legend><div className="grid grid-cols-3 gap-2">{(["small", "medium", "large"] as const).map(size => <button key={size} className="min-h-11 rounded-xl border border-white/25 px-2 py-3 text-sm aria-pressed:bg-violet-300/20" aria-pressed={settings.fontSize === size} onClick={() => updateSetting("fontSize", size)}>{t(`fontSize${size[0].toUpperCase()}${size.slice(1)}`)}</button>)}</div></fieldset>
-      <fieldset><legend className="mb-2 text-sm text-zinc-200">{t("spacingLabel")}</legend><div className="grid grid-cols-3 gap-2">{(["compact", "normal", "relaxed"] as const).map(space => <button key={space} className="min-h-11 rounded-xl border border-white/25 px-2 py-3 text-sm aria-pressed:bg-violet-300/20" aria-pressed={settings.lineSpacing === space} onClick={() => updateSetting("lineSpacing", space)}>{t(`spacing${space[0].toUpperCase()}${space.slice(1)}`)}</button>)}</div></fieldset>
+  const copy = readerCopy(settings.language)
+  const label = (key: string, item: string) => t(key + item[0].toUpperCase() + item.slice(1))
+  return <AccessibleDialog open={open} onClose={onClose} title={t("sectionReading")} className="tq-read-dialog">
+    <header className="tq-read-dialog-head">
+      <h2>{t("sectionReading")}</h2>
+      <button aria-label={t("closeAction")} onClick={onClose}><X size={18} /></button>
+    </header>
+    <div className="tq-read-fields">
+      {sample && <div aria-hidden="true" className="tq-read-sample" style={{ background: READING_MODE_BG[settings.readingMode], color: READING_MODE_TEXT[settings.readingMode] }}>
+        <p dir="auto" style={readerType(settings)}>{sample}</p>
+      </div>}
+      <fieldset><legend>{t("backgroundLabel")}</legend>
+        {(["night", "twilight", "dawn"] as const).map(mode => <button key={mode} aria-pressed={settings.readingMode === mode} onClick={() => updateSetting("readingMode", mode)} style={{ background: READING_MODE_BG[mode], color: READING_MODE_TEXT[mode] }}>{label("reading", mode)}</button>)}
+      </fieldset>
+      <fieldset><legend>{copy.face}</legend>
+        {(["lora", "classic", "sans"] as const).map((face, i) => <button key={face} aria-pressed={settings.readingFace === face} onClick={() => updateSetting("readingFace", face)} style={{ fontFamily: readerFonts[face], fontSize: "1rem" }}>{["Lora", "Georgia", "Inter"][i]}</button>)}
+      </fieldset>
+      <fieldset><legend>{t("textSize")}</legend>
+        {(["small", "medium", "large"] as const).map(size => <button key={size} aria-pressed={settings.fontSize === size} onClick={() => updateSetting("fontSize", size)}>{label("fontSize", size)}</button>)}
+      </fieldset>
+      <fieldset><legend>{t("spacingLabel")}</legend>
+        {(["compact", "normal", "relaxed"] as const).map(space => <button key={space} aria-pressed={settings.lineSpacing === space} onClick={() => updateSetting("lineSpacing", space)}>{label("spacing", space)}</button>)}
+      </fieldset>
+      <fieldset><legend>{copy.width}</legend>
+        {(["narrow", "regular", "wide"] as const).map(width => <button key={width} aria-pressed={settings.readingWidth === width} onClick={() => updateSetting("readingWidth", width)}>{copy[width]}</button>)}
+      </fieldset>
+      <label className="flex min-h-11 items-center justify-between gap-3 text-sm text-zinc-100">
+        {copy.indent}
+        <input type="checkbox" checked={settings.readingIndent} onChange={e => updateSetting("readingIndent", e.target.checked)} className="h-5 w-5 accent-amber-200" />
+      </label>
     </div>
   </AccessibleDialog>
 }
