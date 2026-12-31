@@ -1,3 +1,4 @@
+import { registerReading } from "@shared/pulse"
 import QueryNotice from "@/components/QueryNotice"
 import AccessibleDialog from "@/components/AccessibleDialog"
 import ReadingSettings from "@/components/ReadingSettings"
@@ -139,6 +140,7 @@ function ReaderForBook() {
   const [dictResult,  setDictResult]  = useState<DictionaryResult | null>(null)
   const [dictLoading, setDictLoading] = useState(false)
   const dictRequestRef = useRef<AbortController | null>(null)
+  const [showMarks, setShowMarks] = useState(false)
   const [showReadingSettings, setShowReadingSettings] = useState(false)
   const [headerVisible, setHeaderVisible] = useState(true)
   const headerShown = useRef(true)
@@ -303,35 +305,23 @@ function ReaderForBook() {
     if (window.location.pathname !== readingPath) {
       window.history.replaceState(null, "", readingPath)
     }
-    // Actualizar racha de lectura al avanzar capítulo
     try {
-      const today = new Date().toDateString()
-      const raw   = localStorage.getItem("novareads_streak")
-      if (!raw) {
-        localStorage.setItem("novareads_streak", JSON.stringify({ days: 1, lastDate: today }))
-        pushStreak(1, today)
-      } else {
-        const { days, lastDate } = JSON.parse(raw)
-        if (lastDate !== today) {
-          // Cálculo de "ayer" seguro ante cambios de horario (no resta milisegundos)
-          const y = new Date()
-          y.setDate(y.getDate() - 1)
-          const yesterday = y.toDateString()
-          const newDays   = lastDate === yesterday ? days + 1 : 1
-          localStorage.setItem("novareads_streak",
-            JSON.stringify({ days: newDays, lastDate: today }))
-          pushStreak(newDays, today)
-
-          const MILESTONES = [3, 7, 14, 30, 50, 100, 150, 200, 365]
-          if (MILESTONES.includes(newDays)) {
-            setStreakCelebration(newDays)
-            play("streak_milestone")
-            if (settings.haptics && "vibrate" in navigator) navigator.vibrate([20, 30, 20, 30, 45])
-            setTimeout(() => setStreakCelebration(null), 3800)
-          }
+      const streak = registerReading(localStorage, book, availableChapterCount)
+      if (streak) {
+        pushStreak(streak.days, streak.lastDate)
+        if ([3, 7, 14, 30, 50, 100, 150, 200, 365].includes(streak.days)) {
+          setStreakCelebration(streak.days)
+          play("streak_milestone")
+          if (settings.haptics && "vibrate" in navigator) navigator.vibrate([20, 30, 20, 30, 45])
+          setTimeout(() => setStreakCelebration(null), 3800)
         }
       }
     } catch {}
+    if (new URLSearchParams(window.location.search).get("marks") === "1") {
+      setShowMarks(true)
+      reader.openIndex()
+      window.history.replaceState(window.history.state, "", readingPath)
+    }
   }, [activeChapter, bookId, book?.id, availableChapterCount])
 
   // ── BUSQUEDA EN WIKTIONARY ───────────────────────────
@@ -1067,7 +1057,7 @@ function ReaderForBook() {
 
       </div>
 
-    <ReaderTools reader={reader} chapter={activeChapter} chapters={chapters} title={book.title} bar={headerBg} ink={headerText} />
+    <ReaderTools initialMarks={showMarks} onSeen={() => setShowMarks(false)} reader={reader} chapter={activeChapter} chapters={chapters} title={book.title} bar={headerBg} ink={headerText} />
     <ReadingSettings open={showReadingSettings} onClose={() => setShowReadingSettings(false)}
       sample={showReadingSettings ? String(cap.content || "").slice(0, 200).trim() : undefined} />
     <AccessibleDialog open={!!dictWord} onClose={closeDictionary} title={`${t("dictionary")}: ${dictWord || ""}`} sheet style={{ maxWidth: 448, background: "#0e0c14" }}>

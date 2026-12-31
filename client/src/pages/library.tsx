@@ -56,6 +56,13 @@ export default function Library() {
   const [activeTab,     setActiveTab]     = useState<"published"|"drafts"|"saved"|"cards"|"catalog">("published")
   const [deleteConfirm, setDeleteConfirm] = useState<{id:any, store:string, server?: "author" | "admin"} | null>(null)
   const [showImport,    setShowImport]    = useState(false)
+  // Pulse links work both on entry and when the library is already mounted.
+  useEffect(() => {
+    const params = new URLSearchParams(search)
+    const tab = params.get("tab")
+    if (tab === "drafts" || tab === "saved" || tab === "published") setActiveTab(tab)
+    if (params.get("explore") === "gutenberg") setShowImport(true)
+  }, [search])
   const [deletingServer, setDeletingServer] = useState(false)
   const [reviewBooks,   setReviewBooks]   = useState<any[]>([])
 
@@ -530,7 +537,7 @@ export default function Library() {
       </AnimatePresence>
     </Layout>
 
-    <ImportPanel open={showImport} onClose={() => setShowImport(false)} />
+    <ImportPanel open={showImport} onClose={() => setShowImport(false)} initialQuery={new URLSearchParams(search).get("edition") || ""} />
     </>
   )
 }

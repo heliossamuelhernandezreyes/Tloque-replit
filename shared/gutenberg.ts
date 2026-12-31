@@ -32,6 +32,9 @@ export interface GutenbergBook {
   existingStatus?: string
 }
 export interface GutenbergCatalogPage {
+  catalogSource?: "official-csv"
+  verificationIncomplete?: boolean
+  flexible?: boolean
   count: number
   page: number
   nextPage: number | null
@@ -66,6 +69,7 @@ export interface ProcessedGutenbergBook {
   sourceUrl: string
 }
 export type GutenbergPreview = ProcessedGutenbergBook & {
+  textBytes?: number
   chapterCount: number
   previewText: string
   existingBookId?: number | null

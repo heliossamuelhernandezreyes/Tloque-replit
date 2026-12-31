@@ -9,6 +9,8 @@ import AccessibleDialog from "./AccessibleDialog"
 
 type Chapter = { title?: string; content?: string }
 interface Props {
+  initialMarks?: boolean
+  onSeen?: () => void
   reader: ReadingControls
   chapters: Chapter[]
   chapter: number
@@ -17,10 +19,11 @@ interface Props {
   ink: string
 }
 
-function Index({ reader, chapters, chapter, title }: Props) {
+function Index({ reader, chapters, chapter, title, initialMarks, onSeen }: Props) {
   const { settings, t } = useSettings()
   const copy = readerCopy(settings.language)
-  const [bookmarks, setBookmarks] = useState(false)
+  const [bookmarks, setBookmarks] = useState(!!initialMarks)
+  useEffect(() => { if (initialMarks) onSeen?.() }, [initialMarks, onSeen])
   const [query, setQuery] = useState("")
   const results = useMemo(() => chapters.map((item, i) => ({ name: item.title?.trim() || "", i }))
     .filter(row => chapterMatches(row.name, row.i, query)), [query, chapters])

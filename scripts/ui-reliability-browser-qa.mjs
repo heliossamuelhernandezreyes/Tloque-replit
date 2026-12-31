@@ -22,7 +22,7 @@ const firstWork = { ...work, id: 601, title: "La obra más reciente", author: pu
 const olderWork = { ...firstWork, id: 602, title: "Una obra anterior" }
 const errors = []
 async function setup() {
-  const state = { catalogRequests: 0, readWork: work, signedIn: true, failDelete: false, failInbox: false, catalogError: 0, bookDelay: 0, order: "pending", searches: [], cloud: [], claims: [], oauth: [], showCards: false, cardBuys: [], walletStatus: "pending", walletBuys: [], profilePages: [], privateProfileRequests: [] }
+  const state = { newDrafts: 0, published: [], catalogRequests: 0, readWork: work, signedIn: true, failDelete: false, failInbox: false, catalogError: 0, bookDelay: 0, order: "pending", searches: [], cloud: [], claims: [], oauth: [], showCards: false, cardBuys: [], walletStatus: "pending", walletBuys: [], profilePages: [], privateProfileRequests: [] }
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "es-MX", isMobile: true, hasTouch: true })
   context.setDefaultTimeout(20_000)
   await context.addInitScript(() => {
@@ -63,7 +63,14 @@ async function setup() {
       data = { enabled: false, availableCents: 0, heldCents: 0, payouts: [] }
     }
     else if (url.pathname === "/api/books/mine") data = [work]
-    else if (url.pathname === "/api/books/123/draft") {
+    else if (url.pathname === "/api/books/drafts" && method === "POST") {
+      state.newDrafts++
+      data = { ...work, ...route.request().postDataJSON().data, id:123, status:"draft", revision:1 }
+    } else if (url.pathname === "/api/books/123" && method === "PUT") {
+      const payload = route.request().postDataJSON()
+      state.published.push(payload)
+      data = state.readWork = { ...work, ...payload, id:123, revision:2, status:"published" }
+    } else if (url.pathname === "/api/books/123/draft") {
       if (method === "PUT") { const payload = route.request().postDataJSON(); state.cloud.push(payload.data); data = { draft: { draftRevision: state.cloud.length } } }
       else data = { draft: null }
     } else if (url.pathname === "/api/books/456") {
@@ -345,6 +352,81 @@ try {
     finally { await page.mouse.up() }
     await page.keyboard.press("Escape")
     assert.equal(await orb.getAttribute("aria-pressed"), "true")
+    await context.close()
+  })
+
+  await scenario("V20 Pulse is read only, opens existing marks and starts a new story", async () => {
+    const {page, context} = await setup()
+    async function pulse() {
+      const orb = page.getByTestId("orb-right")
+      await orb.waitFor()
+      const rect = await orb.boundingBox()
+      await page.mouse.move(rect.x+rect.width/2, rect.y+rect.height/2)
+      await page.mouse.down()
+      try {await page.getByTestId("pulse-days").waitFor()} finally {await page.mouse.up()}
+    }
+    await page.goto(origin + "/book/123")
+    await pulse()
+    assert.match(await page.getByTestId("pulse-days").innerText(), /^0 /)
+    await page.keyboard.press("Escape")
+    await navigate(page,"/read/123/1")
+    await page.getByTestId("reader-mark").click()
+    await page.getByRole("button",{name:"Volver a la sinopsis"}).click()
+    await pulse()
+    assert.match(await page.getByTestId("pulse-days").innerText(), /^1 /)
+    await page.screenshot({path:resolve(output,"pulse-activity.png")})
+    await page.getByTestId("pulse-marks-123").click()
+    await page.getByTestId("reader-jump-mark").waitFor()
+    await page.keyboard.press("Escape")
+    await page.getByRole("button",{name:"Volver a la sinopsis"}).click()
+    await pulse()
+    await page.getByTestId("pulse-write").click()
+    await page.getByRole("button",{name:"Nuevo cuento",exact:true}).click()
+    await page.waitForURL("**/editor?type=story")
+    await page.getByTestId("editor-preview").waitFor()
+    assert.equal(await page.getByTestId("editor-split").count(),0)
+    await context.close()
+  })
+
+  await scenario("V20 create, import TXT, edit, preview privately, publish with consent and read", async () => {
+    const {page, context, state} = await setup()
+    await page.goto(origin+"/editor")
+    await page.getByPlaceholder("El nombre de tu historia",{exact:true}).fill("El faro de prueba")
+    await page.getByPlaceholder(/De qué trata tu historia/).fill("Un faro junto al mar.")
+    await page.getByTestId("editor-import").click()
+    await page.getByLabel("Elegir archivo TXT").setInputFiles({name:"Faro.txt",mimeType:"text/plain",
+      buffer:Buffer.from("Capítulo I\nSobre el acantilado.\n\nCapítulo II\nLa lámpara se encendió.")})
+    await page.getByTestId("ms-apply").click()
+    const input = page.getByRole("textbox",{name:/Escribe aquí tu historia/})
+    await page.waitForFunction(()=> document.querySelector("textarea[aria-label]")?.value === "Sobre el acantilado.")
+    await input.fill("Una luz en el acantilado.")
+    await page.getByTestId("editor-organize").click()
+    await page.getByRole("spinbutton").fill("2")
+    await page.getByTestId("ms-move").click()
+    await page.getByTestId("editor-preview").click()
+    await page.getByTestId("ms-proof").getByText("Una luz en el acantilado.").waitFor()
+    assert.equal(await page.evaluate(async()=> (await import("/src/lib/account-context.ts")).accountStorage.getItem("lastReading")), null)
+    await page.screenshot({path:resolve(output,"manuscript-proof.png")})
+    await page.keyboard.press("Escape")
+    await page.getByRole("button",{name:"Guardar borrador",exact:true}).click()
+    await page.waitForFunction(()=>document.querySelector('[data-testid="editor-save-state"]')?.textContent.includes("Sincronizado"))
+    await page.getByRole("button",{name:"Publicar obra",exact:true}).click()
+    await page.getByTestId("ms-permissions").click()
+    const confirm = page.getByRole("button",{name:"Confirmar y publicar esta versión"})
+    assert.equal(await confirm.isDisabled(), true)
+    assert.equal(state.published.length,0)
+    const checks = page.getByRole("dialog").getByRole("checkbox")
+    for(let i=9;i<12;i++) await checks.nth(i).check()
+    await confirm.click()
+    await page.waitForURL("**/book/123")
+    assert.equal(state.newDrafts,1)
+    assert.equal(state.published.length,1)
+    assert.equal(state.published[0].expectedRevision,1)
+    assert.ok(state.published[0].legalAcceptance)
+    assert.deepEqual(state.published[0].chapters.map(ch=>ch.content), ["La lámpara se encendió.","Una luz en el acantilado."])
+    await page.getByTestId("book-resume").click()
+    await page.getByText("La lámpara se encendió.",{exact:true}).first().waitFor()
+    assert.equal(new URL(page.url()).pathname,"/read/123/1")
     await context.close()
   })
 

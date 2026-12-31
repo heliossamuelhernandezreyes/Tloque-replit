@@ -2,12 +2,14 @@ import type { Express, Request, RequestHandler, Response } from "express"
 import { z } from "zod"
 import type { IStorage } from "./storage"
 import { GUTENBERG_SAMPLE_LENGTH, GUTENBERG_TOPICS } from "../shared/gutenberg"
-import { browseGutenberg, fetchGutenbergBookById, normalizeGutenbergLanguage, processGutenbergBook, searchGutenberg,
+import { browseGutenberg, fetchGutenbergBookById, searchGutenberg } from "./gutenberg-official"
+import { normalizeGutenbergLanguage, processGutenbergBook,
   GutenbergSourceError } from "./gutenberg"
 import { isEditionRestricted, withoutPremiumArt } from "@shared/edition-access"
 import { GutenbergBusyError } from "./gutenberg-cache"
 
 const catalogInput = z.object({
+  mode: z.enum(["standard", "flexible"]).optional(),
   q: z.string().trim().max(120).default(""),
   author: z.string().trim().max(300).optional(),
   lang: z.string().max(12).default("es"),
@@ -99,7 +101,7 @@ export function registerGutenbergRoutes(app: Express, { storage, requireAdmin, i
       if (book.copyright !== false) return res.status(422).json({ message: "Esta edición no está habilitada para importar." })
       const processed = await processGutenbergBook(book, normalizeGutenbergLanguage(String(req.query.lang || "es")))
       const { chapters, ...metadata } = processed
-      return res.json({ ...metadata, chapterCount: chapters.length,
+      return res.json({ ...metadata, textBytes: Buffer.byteLength(JSON.stringify(chapters)), chapterCount: chapters.length,
         previewText: (chapters[0]?.content || "").slice(0, 1_600),
         existingBookId: null, alreadyImported: false,
         chapters: chapters.map(chapter => admin

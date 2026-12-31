@@ -1,391 +1,128 @@
-import { lastReadingPath } from "@shared/reading-place"
-import AccessibleDialog from "./AccessibleDialog"
-import { accountStorage as localStorage, accountSessionStorage as sessionStorage } from "@/lib/account-context"
-import { motion } from "framer-motion"
-import { X, BookOpen, Flame, Clock, Star, TrendingUp, Zap } from "lucide-react"
-import { useGenre, GENRE_CONFIG, type Genre } from "@/context/GenreContext"
-import { useSettings } from "@/context/SettingsContext"
-import { useState, useMemo, useEffect } from "react"
+import { editionShelf } from "@shared/edition-shelf"
+import { useMemo, useState } from "react"
 import { useLocation } from "wouter"
-import { useBooks } from "@/hooks/use-books"
+import { BookOpen, Bookmark, Flame, LibraryBig, PenLine, X } from "lucide-react"
+import { accountStorage } from "@/lib/account-context"
+import { useBooks, useMyBooks } from "@/hooks/use-books"
+import { useAuth } from "@/hooks/useAuth"
+import { genreConfigFor } from "@/context/GenreContext"
+import { useSettings } from "@/context/SettingsContext"
+import { pulseSnapshot } from "@shared/pulse"
+import AccessibleDialog from "./AccessibleDialog"
 
-interface Props {
-  open:    boolean
-  onClose: () => void
-}
+const action = "flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[.04] px-3 py-2 text-sm text-stone-100 hover:bg-white/10"
+const row = "flex w-full items-center gap-3 border-b border-white/10 py-3 text-start last:border-0 hover:bg-white/[.035]"
+type Tab = "read" | "write" | "discover"
 
-// ── RACHA DE LECTURA ─────────────────────────────────────
-function getStreak(): number {
-  try {
-    const raw = localStorage.getItem("novareads_streak")
-    if (!raw) return 0
-    const { days, lastDate } = JSON.parse(raw)
-    const today = new Date().toDateString()
-    const yesterday = new Date(Date.now() - 86400000).toDateString()
-    if (lastDate === today || lastDate === yesterday) return days
-    return 0
-  } catch { return 0 }
-}
-
-function updateStreak(): number {
-  try {
-    const today = new Date().toDateString()
-    const raw   = localStorage.getItem("novareads_streak")
-    if (!raw) {
-      const streak = { days: 1, lastDate: today }
-      localStorage.setItem("novareads_streak", JSON.stringify(streak))
-      return 1
-    }
-    const { days, lastDate } = JSON.parse(raw)
-    if (lastDate === today) return days
-
-    const yesterday = new Date(Date.now() - 86400000).toDateString()
-    const newDays = lastDate === yesterday ? days + 1 : 1
-    localStorage.setItem("novareads_streak", JSON.stringify({ days: newDays, lastDate: today }))
-    return newDays
-  } catch { return 0 }
-}
-
-// ── ESTADÍSTICAS ─────────────────────────────────────────
-function getReadingStats(apiBooks: any[]) {
-  const authored = JSON.parse(localStorage.getItem("novareads_authored") || "[]")
-  const saved    = JSON.parse(localStorage.getItem("novareads_saved")    || "[]")
-
-  // Combinar local + API sin duplicados
-  const seenIds = new Set<string>()
-  const allBooks = [...authored, ...saved, ...apiBooks].filter((b: any) => {
-    const k = String(b.id)
-    if (seenIds.has(k)) return false
-    seenIds.add(k); return true
-  })
-
-  // Géneros
-  const genreCounts: Record<string, number> = {}
-  allBooks.forEach((b: any) => {
-    if (b.genre) genreCounts[b.genre] = (genreCounts[b.genre] || 0) + 1
-  })
-  const topGenre = Object.entries(genreCounts)
-    .sort((a, b) => b[1] - a[1])[0]?.[0] as Genre | undefined
-
-  // Capítulos con progreso
-  const chaptersRead = localStorage.keys()
-    .filter(k => k.startsWith("reading_chapter_"))
-    .map(k => Number(localStorage.getItem(k) || 0))
-    .filter(n => n > 0).length
-
-  const savedCount     = saved.length
-  const publishedCount = authored.filter((b: any) => b.status === "published").length
-  const classicsCount  = allBooks.filter((b: any) => b.isClassic).length
-  const totalBooks     = allBooks.length
-
-  return { topGenre, chaptersRead, savedCount, publishedCount, classicsCount, totalBooks }
-}
-
-// ── TARJETA ESTADÍSTICA ───────────────────────────────────
-function StatCard({ icon: Icon, value, label, color }: {
-  icon: any; value: string | number; label: string; color: string
-}) {
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-2xl"
-      style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.07)" }}
-    >
-      <Icon className="w-4 h-4 shrink-0" style={{ color }} />
-      <span className="text-xl font-bold font-display" style={{ color }}>{value}</span>
-      <span className="text-xs text-zinc-400 font-sans text-center leading-tight">{label}</span>
-    </motion.div>
-  )
-}
-
-// ── TARJETA LIBRO ─────────────────────────────────────────
-function BookCard({ book, onClose }: { book: any; onClose: () => void }) {
-  const [, setLocation] = useLocation()
-  const { t }           = useSettings()
-  const gc              = GENRE_CONFIG[(book.genre as Genre) || "todos"]
-  return (
-    <motion.button
-      initial={{ opacity: 0, x: -12 }}
-      animate={{ opacity: 1, x: 0 }}
-      whileTap={{ scale: 0.97 }}
-      onClick={() => { setLocation(`/book/${book.id}`); onClose() }}
-      className="w-full flex items-center gap-3 p-3 rounded-2xl text-left"
-      style={{ background: `linear-gradient(135deg, ${gc.bg}, rgba(0,0,0,0.6))`, border: `1px solid ${gc.color}25` }}
-    >
-      <div className="shrink-0 rounded-lg overflow-hidden shadow-lg" style={{ width: 44, aspectRatio: "2/3" }}>
-        {book.coverUrl
-          ? <img loading="lazy" src={book.coverUrl} alt={book.title} className="w-full h-full object-cover" />
-          : <div className="w-full h-full flex items-center justify-center" style={{ background: gc.bg }}>
-              <BookOpen className="w-4 h-4" style={{ color: gc.color + "60" }} />
-            </div>
-        }
+export default function PulsoPanel({open, onClose}: {open: boolean; onClose: () => void}) {
+  const [, navigate] = useLocation()
+  const { settings, t } = useSettings()
+  const { isLoggedIn } = useAuth()
+  const { data: catalog } = useBooks("", open)
+  const mine = useMyBooks(open && isLoggedIn)
+  const [tab, setTab] = useState<Tab>("read")
+  const [shelf] = useState(() => editionShelf(accountStorage))
+  const [expanded, setExpanded] = useState(false)
+  const [marked, setMarked] = useState(false)
+  const pulse = useMemo(() => pulseSnapshot(accountStorage, catalog, mine.data), [catalog, mine.data, open])
+  const es = settings.language === "es"
+  const txt = (a: string, b: string) => es ? a : b
+  const go = (url: string) => { onClose(); navigate(url) }
+  const latest = pulse.last && pulse.readings[0]
+  const name = (b: {title: string; id: string}) => b.title || txt("Obra ", "Work ") + "#" + b.id
+  const list = pulse.readings.filter(b => marked ? b.markCount > 0 : b !== latest)
+  const tabs = [
+    ["read", txt("Lecturas", "Reading")],
+    ["write", txt("Escritura", "Writing")],
+    ["discover", txt("Descubrir", "Discover")],
+  ] as const
+  const marks = (b: typeof pulse.readings[number]) => b.markCount > 0 && (
+    <button data-testid={"pulse-marks-" + b.id} className={action + " shrink-0"}
+      aria-label={txt("Marcadores de ", "Bookmarks for ") + name(b)}
+      onClick={() => go(b.path + "?marks=1")}><Bookmark size={16} />{b.markCount}</button>)
+  const detail = (b: typeof pulse.readings[number]) =>
+    <span className="block text-sm text-stone-300">{t("chapter")} {b.chapter}{b.chapterCount > 0 && " / " + b.chapterCount}
+      {b.completed ? txt(" · Terminada", " · Finished") : b.percent != null && b.percent > 0 ? " · " + b.percent + "%" : ""}</span>
+  return <AccessibleDialog open={open} onClose={onClose} title={t("yourPulse")} sheet style={{background:"#101014",maxWidth:"40rem",border:"1px solid #e2c79838"}}>
+    <header className="flex shrink-0 items-center justify-between px-5 py-3">
+      <h2 className="font-display text-2xl text-stone-50">{t("yourPulse")}</h2>
+      <button className={action} onClick={onClose} aria-label={t("closeAction")}><X size={18}/></button>
+    </header>
+    <nav className="grid shrink-0 grid-cols-3 border-b border-white/10 px-3" aria-label={t("yourActivity")}>
+      {tabs.map(([value,label]) => <button key={value} data-testid={"pulse-" + value}
+        aria-pressed={tab === value} onClick={() => setTab(value)}
+        className={"min-h-11 border-b-2 text-sm " + (tab === value ? "border-amber-200 text-amber-100" : "border-transparent text-stone-300")}>{label}</button>)}
+    </nav>
+    <div key={tab} className="min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5">
+    {tab === "read" && <div className="space-y-5">
+      {latest ? <div className="overflow-hidden rounded-2xl border border-amber-200/20 bg-gradient-to-br from-amber-200/10 to-transparent p-4">
+        <p className="text-xs font-medium uppercase tracking-[.15em] text-amber-200">{txt("Última lectura", "Last read")}</p>
+        <h3 dir="auto" className="mb-1 mt-2 break-words font-serif text-2xl leading-tight">{name(latest)}</h3>
+        {latest.author && <p className="mb-3 text-sm text-stone-300">{latest.author}</p>}
+        {detail(latest)}
+        {latest.percent != null && <div className="mt-2 h-1 overflow-hidden rounded bg-white/10"><div style={{width: latest.percent+"%"}} className="h-full bg-amber-200"/></div>}
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button data-testid="pulse-resume" className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-amber-100 px-3 text-sm font-semibold text-zinc-950" onClick={() => go(latest.path)}>
+            <BookOpen size={17}/>{txt("Retomar", "Resume")}</button>
+          <button className={action} onClick={() => go("/book/" + latest.id)}>{txt("Ficha","Details")}</button>
+          {marks(latest)}
+        </div>
+      </div> : <div className="space-y-3"><p>{txt("Aquí podrás retomar el último libro que abras en el lector.", "Your most recent read will appear here.")}</p>
+        <button className={action + " w-full"} onClick={() => setTab("discover")}>{txt("Buscar mi próxima lectura", "Find my next read")}</button></div>}
+      <section aria-label={t("yourActivity")} className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-stone-300">
+          <span data-testid="pulse-days" className="flex items-center gap-2 text-amber-100"><Flame size={17}/>
+          {pulse.days} {pulse.days === 1 ? txt("día de racha","day streak") : txt("días de racha","day streak")}</span>
+          <span>{txt("Últimos 7 días aquí","Last 7 days here")}</span>
+        </div>
+        <div className="grid grid-cols-7 gap-1">{pulse.week.map(({date, active}) =>
+          <div key={date.toDateString()} className={"rounded-lg py-2 text-center text-xs " + (active ? "bg-amber-200 text-zinc-950" : "bg-white/5 text-stone-300")}
+            aria-label={date.toLocaleDateString(settings.language) + (active ? txt(" con lectura"," read") : txt(" sin registro"," unrecorded"))}>
+            {date.toLocaleDateString(settings.language, {weekday:"short"})}<span className="block text-sm">{date.getDate()}</span></div>)}</div>
+        <p className="text-sm text-stone-300">{txt("Obras abiertas", "Opened")} · {pulse.readings.length}　{txt("Terminadas","Finished")} · {pulse.finished}</p>
+        {pulse.favorite && <p className="text-sm text-stone-300">{txt("Género más leído", "Top genre")} · {genreConfigFor(pulse.favorite).label === "Todos" ? pulse.favorite : t(genreConfigFor(pulse.favorite).tKey)}</p>}
+      </section>
+      <div className="flex flex-wrap gap-2">
+        <button className={action + " flex-1"} onClick={() => go("/library?tab=saved")}>{txt("Guardados", "Saved")} · {pulse.saved}</button>
+        <button aria-pressed={marked} className={action + " flex-1 aria-pressed:border-amber-200"} onClick={() => setMarked(!marked)}>{txt("Marcadores","Bookmarks")}</button>
       </div>
-      <div className="flex-1 min-w-0">
-        <p className="text-xs uppercase tracking-widest font-sans mb-0.5" style={{ color: gc.color + "88" }}>
-          {t(gc.tKey)}
-        </p>
-        <p className="text-white text-sm font-medium font-sans line-clamp-1">{book.title}</p>
-        <p className="text-zinc-400 text-xs font-sans">{book.author}</p>
+      {list.length > 0 ? <section>
+        <h3 className="font-serif text-lg">{marked ? txt("Con marcadores", "With bookmarks") : txt("Otras lecturas","Other reads")}</h3>
+        {list.slice(0, expanded ? list.length : 4).map(b => <div key={b.id} className={row}>
+          <button className="min-h-11 min-w-0 flex-1 text-start" onClick={() => go(b.path)}>
+            <span className="block truncate font-serif text-base">{name(b)}</span>{detail(b)}</button>{marks(b)}
+        </div>)}
+        {list.length > 4 && <button className={action + " mt-2 w-full"} onClick={() => setExpanded(!expanded)}>{expanded ? txt("Ver menos","Show less") : txt("Ver todas","Show all")}</button>}
+      </section> : marked && <p className="text-sm text-stone-300">{txt("Usa el marcador al pie del lector para guardar un pasaje.", "Use the bookmark in the reader to save a passage.")}</p>}
+    </div>}
+    {tab === "write" && <div className="space-y-4">
+      {isLoggedIn && <div className="flex flex-wrap gap-2">
+        <button className={action + " flex-1"} onClick={() => go("/editor")}><PenLine size={17}/>{txt("Nuevo libro","New book")}</button>
+        <button className={action + " flex-1"} onClick={() => go("/editor?type=story")}>{txt("Nuevo cuento","New story")}</button></div>}
+      <div className="flex flex-wrap gap-2">
+        <button className={action + " flex-1"} onClick={() => go("/library?tab=drafts")}>{txt("Borradores","Drafts")} · {pulse.drafts.length}</button>
+        <button className={action + " flex-1"} onClick={() => go("/library?tab=published")}>{t("published")} · {pulse.published}</button>
       </div>
-      <Star className="w-3.5 h-3.5 shrink-0" style={{ color: gc.color + "60" }} />
-    </motion.button>
-  )
-}
-
-// ── PANEL PRINCIPAL ───────────────────────────────────────
-export default function PulsoPanel({ open, onClose }: Props) {
-  const { cfg }   = useGenre()
-  const { t }     = useSettings()
-  const [, setLocation] = useLocation()
-  const { data: apiBooks } = useBooks()
-
-  const [streak, setStreak] = useState(0)
-
-  useEffect(() => {
-    if (open) setStreak(updateStreak())
-    else       setStreak(getStreak())
-  }, [open])
-
-  const stats = useMemo(
-    () => getReadingStats(apiBooks || []),
-    [open, apiBooks]
-  )
-
-  // Guardar libros API en sessionStorage para que goToRandomBook los encuentre
-  useEffect(() => {
-    if (apiBooks?.length) {
-      try {
-        sessionStorage.setItem("novareads_api_books", JSON.stringify(apiBooks))
-      } catch {}
-    }
-  }, [apiBooks])
-
-  const discoveries = useMemo(() => {
-    const authored = JSON.parse(localStorage.getItem("novareads_authored") || "[]")
-    const saved    = JSON.parse(localStorage.getItem("novareads_saved")    || "[]")
-    const api      = apiBooks || []
-    const seen = new Set<string>()
-    return [...authored, ...saved, ...api]
-      .filter((b: any) => { const k = String(b.id); if (seen.has(k)) return false; seen.add(k); return true })
-      .sort(() => Math.random() - 0.5)
-      .slice(0, 3)
-  }, [open, apiBooks])
-
-  const topGenreCfg = stats.topGenre ? GENRE_CONFIG[stats.topGenre] : null
-
-  return <AccessibleDialog open={open} onClose={onClose} title={t("yourPulse")} sheet style={{ background: "#08080c", border: `1px solid ${cfg.color}40` }}>
-            <div className="flex justify-center pt-3 pb-1">
-              <div className="w-10 h-1 rounded-full bg-white/15" />
-            </div>
-
-            <div className="flex shrink-0 items-center justify-between px-5 py-3">
-              <div>
-                <h2 className="text-base font-display font-bold text-white tracking-wide">
-                  {t("yourPulse")}
-                </h2>
-                <p className="text-xs text-zinc-400 font-sans mt-0.5">
-                  {t("yourActivity")}
-                </p>
-              </div>
-              <motion.button whileTap={{ scale: 0.9 }} onClick={onClose}
-                className="p-2 rounded-full" style={{ background: "rgba(255,255,255,0.06)" }} aria-label={t("closeAction")}>
-                <X className="w-4 h-4 text-zinc-400" />
-              </motion.button>
-            </div>
-
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 space-y-6 pb-8">
-
-              {stats.totalBooks === 0 ? (
-                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-                  className="flex flex-col items-center justify-center py-16 gap-4 text-center">
-                  <div className="relative w-24 h-24">
-                    {[...Array(6)].map((_, i) => (
-                      <motion.div key={i} className="absolute w-1.5 h-1.5 rounded-full"
-                        style={{ background: cfg.color,
-                          top:  `${50 + 38 * Math.sin((Math.PI * 2 * i) / 6)}%`,
-                          left: `${50 + 38 * Math.cos((Math.PI * 2 * i) / 6)}%` }}
-                        animate={{ opacity: [0.2, 0.8, 0.2], scale: [0.8, 1.2, 0.8] }}
-                        transition={{ duration: 2.5, repeat: Infinity, delay: i * 0.4 }} />
-                    ))}
-                  </div>
-                  <p className="text-zinc-400 text-sm font-sans">{t("universeQuote")}</p>
-                  <motion.button whileTap={{ scale: 0.97 }}
-                    onClick={() => { setLocation("/"); onClose() }}
-                    className="px-5 py-2.5 rounded-xl text-xs font-sans"
-                    style={{ background: cfg.bg, color: cfg.color, border: `1px solid ${cfg.color}40` }}>
-                    Explorar historias
-                  </motion.button>
-                </motion.div>
-              ) : (
-                <>
-                  {/* ── RACHA ── */}
-                  {streak > 0 && (
-                    <motion.div
-                      initial={{ opacity: 0, scale: 0.95 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      className="p-4 rounded-2xl"
-                      style={{
-                        background: "linear-gradient(135deg, rgba(255,160,50,0.12), rgba(0,0,0,0.6))",
-                        border:     "1px solid rgba(255,160,50,0.3)",
-                      }}
-                    >
-                      <div className="flex items-center gap-3">
-                        <motion.div
-                          animate={{ scale: [1, 1.2, 1] }}
-                          transition={{ duration: 1.5, repeat: Infinity }}
-                          className="shrink-0"
-                        >
-                          <Zap className="w-6 h-6" style={{ color: "#ffa032" }} />
-                        </motion.div>
-                        <div>
-                          <p className="font-display font-bold text-white text-lg leading-none">
-                            {streak}
-                            <span className="text-sm font-sans font-normal text-zinc-400 ml-1.5">
-                              {streak === 1 ? t("consecutiveDays").replace("s","") : t("readingStreak")}
-                            </span>
-                          </p>
-                          <p className="text-xs font-sans mt-0.5" style={{ color: "rgba(255,160,50,0.7)" }}>
-                            {streak >= 7 ? t("newStreak") : streak >= 3 ? t("streakMessage") : t("streakMessage")}
-                          </p>
-                        </div>
-                        {streak >= 3 && (
-                          <div className="ml-auto flex gap-0.5">
-                            {Array.from({ length: Math.min(streak, 7) }, (_, i) => (
-                              <div key={i} className="w-1.5 h-4 rounded-full"
-                                style={{ background: i < streak ? "#ffa032" : "rgba(255,160,50,0.2)" }} />
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </motion.div>
-                  )}
-
-                  {/* ── ESTADÍSTICAS ── */}
-                  <div>
-                    <p className="text-xs text-zinc-400 uppercase tracking-widest font-sans mb-3">
-                      {t("yourActivity")}
-                    </p>
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <StatCard icon={BookOpen}    value={stats.savedCount}     label={t("saveBook")} color={cfg.color} />
-                      <StatCard icon={Flame}        value={stats.chaptersRead}   label={t("readingStreak")} color="#ff9966" />
-                      <StatCard icon={TrendingUp}   value={stats.publishedCount} label={t("published")} color="#90ee90" />
-                      <StatCard icon={Star}         value={stats.classicsCount}  label={t("classicBadge")} color="rgba(255,210,100,0.8)" />
-                    </div>
-                  </div>
-
-                  {/* ── GÉNERO ── */}
-                  {topGenreCfg && stats.topGenre && (
-                    <div>
-                      <p className="text-xs text-zinc-400 uppercase tracking-widest font-sans mb-3">
-                        Tu género
-                      </p>
-                      <motion.div
-                        initial={{ opacity: 0, scale: 0.95 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        className="p-4 rounded-2xl"
-                        style={{ background: `linear-gradient(135deg, ${topGenreCfg.bg}, rgba(0,0,0,0.7))`, border: `1px solid ${topGenreCfg.color}35` }}
-                      >
-                        <div className="flex items-center gap-3">
-                          <motion.div
-                            animate={{ scale: [1, 1.15, 1], opacity: [0.6, 1, 0.6] }}
-                            transition={{ duration: 3, repeat: Infinity }}
-                            className="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
-                            style={{ background: `radial-gradient(circle, ${topGenreCfg.glow}60, transparent)` }}
-                          >
-                            <span className="text-lg">✦</span>
-                          </motion.div>
-                          <div>
-                            <p className="text-white text-sm font-medium font-sans">{t(topGenreCfg.tKey)}</p>
-                            <p className="text-xs font-sans mt-0.5" style={{ color: topGenreCfg.color + "88" }}>
-                              Tu género más explorado
-                            </p>
-                          </div>
-                        </div>
-                      </motion.div>
-                    </div>
-                  )}
-
-                  {/* ── SEÑALES — ahora con datos reales ── */}
-                  <div>
-                    <p className="text-xs text-zinc-400 uppercase tracking-widest font-sans mb-3">
-                      {t("signals")}
-                    </p>
-                    <div className="space-y-2">
-                      {[
-                        {
-                          text: `${stats.totalBooks} ${stats.totalBooks === 1
-                            ? t("chapter") : t("chapters")} ${t("inLibrary") || "en el catálogo"}`,
-                          dot: cfg.color
-                        },
-                        stats.classicsCount > 0 && {
-                          text: `${stats.classicsCount} ${t("classicBadge")}${stats.classicsCount !== 1 ? "s" : ""} · ${t("publicDomain")}`,
-                          dot: "rgba(255,210,100,0.8)"
-                        },
-                        stats.chaptersRead > 0 && {
-                          text: `${stats.chaptersRead} ${t("chapters")} ${t("readBook").toLowerCase()}`,
-                          dot: "#90ee90"
-                        },
-                      ].filter(Boolean).map((signal: any, i) => (
-                        <motion.div key={i}
-                          initial={{ opacity: 0, x: -8 }}
-                          animate={{ opacity: 1, x: 0 }}
-                          transition={{ delay: i * 0.08 }}
-                          className="flex items-center gap-3 px-3 py-2.5 rounded-xl"
-                          style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.05)" }}
-                        >
-                          <motion.div
-                            className="w-1.5 h-1.5 rounded-full shrink-0"
-                            style={{ background: signal.dot }}
-                            animate={{ opacity: [0.4, 1, 0.4] }}
-                            transition={{ duration: 2 + i * 0.3, repeat: Infinity }}
-                          />
-                          <p className="text-xs text-zinc-400 font-sans">{signal.text}</p>
-                        </motion.div>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* ── PARA EXPLORAR ── */}
-                  {discoveries.length > 0 && (
-                    <div>
-                      <p className="text-xs text-zinc-400 uppercase tracking-widest font-sans mb-3">
-                        Para explorar
-                      </p>
-                      <div className="space-y-2">
-                        {discoveries.map(book => (
-                          <BookCard key={book.id} book={book} onClose={onClose} />
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* ── RETOMAR ── */}
-                  {lastReadingPath(localStorage) && (
-                    <div>
-                      <p className="text-xs text-zinc-400 uppercase tracking-widest font-sans mb-3">
-                        Retomar
-                      </p>
-                      <motion.button
-                        whileTap={{ scale: 0.97 }}
-                        onClick={() => {
-                          const last = lastReadingPath(localStorage)
-                          if (last) { setLocation(last); onClose() }
-                        }}
-                        className="w-full flex items-center gap-3 px-4 py-3.5 rounded-2xl"
-                        style={{ background: `linear-gradient(135deg, ${cfg.bg}, rgba(0,0,0,0.6))`, border: `1px solid ${cfg.color}35` }}
-                      >
-                        <Clock className="w-4 h-4 shrink-0" style={{ color: cfg.color }} />
-                        <span className="text-sm font-sans" style={{ color: cfg.color + "cc" }}>
-                          Continuar lectura anterior
-                        </span>
-                        <span className="ml-auto text-zinc-400 text-xs font-sans">→</span>
-                      </motion.button>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-
-</AccessibleDialog>
+      {mine.isError && <button className={action} onClick={() => void mine.refetch()}>{txt("Solo datos locales · Reintentar", "Local data only · Retry")}</button>}
+      {pulse.drafts.length > 0 && <section><h3 className="font-serif text-xl">{txt("Seguir escribiendo", "Continue writing")}</h3>
+        {pulse.drafts.slice(0, 6).map(b => <button key={b.id} className={row} onClick={() => go("/editor?id="+b.id+"&status=draft")}>
+          <PenLine className="shrink-0 text-amber-200" size={18}/><span className="min-w-0 truncate">{b.title || txt("Sin título", "Untitled")}</span></button>)}</section>}
+    </div>}
+    {tab === "discover" && <div className="space-y-4">
+      <button className={action + " w-full text-amber-100"} data-testid="pulse-gutenberg" onClick={() => go("/library?explore=gutenberg")}><LibraryBig size={18}/>Project Gutenberg</button>
+      {!!shelf.length && <section>
+        <h3 className="font-serif text-xl">{txt("Para revisar en Gutenberg", "Saved from Gutenberg")}</h3>
+        {shelf.map(b => <button key={b.gutenbergId} className={row} onClick={()=>go("/library?explore=gutenberg&edition="+b.gutenbergId)}>
+          <Bookmark size={17} className="shrink-0 text-amber-200"/><span className="min-w-0">
+            <span className="block truncate font-serif text-lg">{b.title}</span>
+            <span className="block truncate text-sm text-stone-300">{b.author} · #{b.gutenbergId}</span></span></button>)}
+        </section>}
+      {pulse.suggestions.length > 0 && <section><h3 className="font-serif text-xl">{txt("Por descubrir","To discover")}</h3>
+        {pulse.suggestions.map(book => <button key={book.id} className={row} onClick={() => go("/book/"+book.id)}>
+          <BookOpen className="shrink-0" style={{color:genreConfigFor(book.genre).color}} size={20}/>
+          <span className="min-w-0"><span className="block truncate font-serif text-lg">{book.title}</span><span className="block truncate text-sm text-stone-300">{book.author}</span></span></button>)}</section>}
+      <button className={action + " w-full"} onClick={() => go("/")}>{txt("Ver catálogo", "Browse catalog")}</button>
+    </div>}
+    </div>
+  </AccessibleDialog>
 }

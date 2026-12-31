@@ -1,3 +1,6 @@
+import ManuscriptPanel, { type ManuscriptView } from "@/components/ManuscriptPanel"
+import { MAX_SECTIONS, reviewManuscript, sectionStats, splitSection } from "@shared/manuscript-tools"
+import { useQueryClient } from "@tanstack/react-query"
 import RevisionHistory from "@/components/RevisionHistory"
 import { accountStorage as localStorage, accountFetch as fetch } from "@/lib/account-context"
 import { useState, useRef, useEffect, useCallback, useMemo } from "react"
@@ -7,7 +10,7 @@ import { useToast } from "@/hooks/use-toast"
 import { BookConflictError, useCreateBook, useUpdateBook } from "@/hooks/use-books"
 import { useAuth } from "@/hooks/useAuth"
 import { useSettings } from "@/context/SettingsContext"
-import { ArrowLeft, Plus, Trash2, BookOpen, FileText, Upload, Save, Globe, EyeOff, ChevronDown, ChevronUp, Check, Layers, ListChecks, Maximize2, Minimize2, Bot } from "lucide-react"
+import { ArrowLeft, Plus, Trash2, BookOpen, FileText, Upload, Save, Globe, EyeOff, ChevronDown, ChevronUp, Layers, ListChecks, Maximize2, Minimize2, Bot } from "lucide-react"
 import ParallaxCover from "@/components/ParallaxCover"
 import { type CoverFxConfig } from "@/lib/cover-effects"
 import { LayerUpload } from "@/components/LayerUpload"
@@ -75,8 +78,11 @@ function saveAll(key: string, items: any[]): boolean {
     return false
   }
 }
-function wordCount(text: string): number {
-  return text.trim().split(/\s+/).filter(Boolean).length
+function editable<T extends EditableBook>(book: T): T {
+  if (book.chapters?.length) return book
+  // Legacy single-text titles must not open as an empty chapter.
+  const legacy = (book as T & { content?: string }).content
+  return { ...book, chapters: [{title:"Capítulo 1",content:typeof legacy === "string" ? legacy : ""}] }
 }
 
 type SaveStatus = "idle" | "saving" | "local" | "saved" | "recovered" | "error"
@@ -318,7 +324,14 @@ export default function Editor() {
   const [saveStatus,    setSaveStatus]    = useState<SaveStatus>("idle")
   const [manuscriptDirty, setManuscriptDirty] = useState(false)
   const [focusMode,     setFocusMode]     = useState(false)
-  const [showChecklist, setShowChecklist] = useState(false)
+  const [tools, setTools] = useState<ManuscriptView | null>(null)
+  const [publishing, setPublishing] = useState(false)
+  const publicationLock = useRef(false)
+  const textArea = useRef<HTMLTextAreaElement>(null)
+  const titleInput = useRef<HTMLInputElement>(null)
+  const synopsisInput = useRef<HTMLTextAreaElement>(null)
+  const statsCache = useRef(new WeakMap<Chapter, ReturnType<typeof sectionStats>>())
+  const queryClient = useQueryClient()
   const [showRights, setShowRights] = useState(false)
   const rightsResolver = useRef<((value: PublicationAcceptance | null) => void) | null>(null)
   useEffect(() => () => { rightsResolver.current?.(null) }, [])
@@ -339,7 +352,7 @@ export default function Editor() {
 
   const [form, setForm] = useState<EditableBook>({
     title: "", author: "", synopsis: "",
-    genre: "", type: "book", coverUrl: "",
+    genre: "", type: !editingServer && new URLSearchParams(window.location.search).get("type") === "story" ? "story" : "book", coverUrl: "",
     coverFx:      { mode: "simple", layers: {} },
     backCoverUrl: "",
     premiumCoverUrl: "", premiumBackUrl: "",
@@ -440,14 +453,14 @@ export default function Editor() {
           ? `Hay una copia ${candidate.label === "cloud" ? "en la nube" : "local"} anterior a la revisión actual (${when}). No se aplicará automáticamente. ¿Quieres recuperarla como borrador para compararla?`
           : `Hay una copia de recuperación ${candidate.label === "cloud" ? "en la nube" : "local"} con cambios (${when}). ¿Quieres continuar desde esa copia?`)
         if (!accept) return
-        setForm({
+        setForm(editable({
           ...(canonical ?? candidate.value),
           ...candidate.value,
           id: canonical?.id ?? candidate.value.id,
           revision: canonical?.revision ?? candidate.value.revision,
           updatedAt: canonical?.updatedAt ?? candidate.value.updatedAt,
           status: canonical?.status ?? candidate.value.status ?? "draft",
-        })
+        }))
         setManuscriptDirty(true)
         setMetaOpen(false)
         if (normalCloudDraft) { setSaveStatus("saved"); setSavedAt(candidate.savedAt || Date.now()) }
@@ -461,7 +474,7 @@ export default function Editor() {
     const source = editStatus === "draft" ? STORAGE_DRAFTS : STORAGE_PUBLISHED
     const found = loadAll(source).find((b: any) => String(b.id) === editId) as EditableBook | undefined
     if (found) {
-      setForm(found)
+      setForm(editable(found))
       savedVersion.current = pendingVersion.current
       setManuscriptDirty(false)
       setMetaOpen(false)
@@ -484,13 +497,13 @@ export default function Editor() {
           setServerLoadError(true)
           return
         }
-        const book = await res.json() as EditableBook & Record<string, any>
+        const book = editable(await res.json() as EditableBook & Record<string, any>)
         setForm(book)
         savedVersion.current = pendingVersion.current
         setManuscriptDirty(false)
         setMetaOpen(false)
         configureCover(book)
-        if (editSource === "server") {
+        if (editSource === "server" || book.isClassic) {
           setServerMeta({
             id: book.id,
             author: book.author ?? "",
@@ -610,7 +623,8 @@ export default function Editor() {
     void synced.then(() => {
       if (version !== pendingVersion.current) return
       setSaveStatus(!isServerBookId(record.id) && !record.title.trim() ? "local" : "saved"); setSaveError(""); setSavedAt(Date.now())
-      if (!isAuto) toast({ title: "Borrador sincronizado" })
+      if (isServerBookId(record.id) || createdDrafts.current.has(record.id)) void queryClient.invalidateQueries({queryKey:["/api/books/mine"]})
+      if (!isAuto) toast({ title: !isServerBookId(record.id) && !record.title.trim() ? "Borrador guardado en este dispositivo" : "Borrador sincronizado" })
     }).catch(error => {
       if (version !== pendingVersion.current) return
       setSaveStatus(savedVersion.current >= version ? "local" : "error")
@@ -663,11 +677,12 @@ export default function Editor() {
   }
 
   function saveDraft() {
+    if (publicationLock.current || rightsResolver.current) return
     void doSaveDraft(formRef.current).catch(() => undefined)
   }
 
   async function leaveEditor(path: string) {
-    if (leaving) return
+    if (leaving || publicationLock.current) return
     setLeaving(true)
     try {
       if (pendingVersion.current > savedVersion.current) await doSaveDraft(formRef.current, true)
@@ -709,7 +724,7 @@ export default function Editor() {
   }, [form, focusMode])
 
   async function publish() {
-    if (rightsResolver.current) return
+    if (rightsResolver.current || publicationLock.current || report.errors.length) return
     if (!form.title.trim() || !form.synopsis.trim()) {
       toast({ title: "Faltan datos", description: "Título y sinopsis son obligatorios." })
       return
@@ -723,7 +738,9 @@ export default function Editor() {
       rightsResolver.current = resolve
       setShowRights(true)
     })
-    if (!legalAcceptance) return
+    if (!legalAcceptance || publicationLock.current) return
+    publicationLock.current = true
+    setPublishing(true)
     setSaveStatus("saving")
 
     // Construir coverFx final según el modo
@@ -741,9 +758,12 @@ export default function Editor() {
 
     try {
       if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current)
-      await durableSaveQueue.current.catch(() => undefined)
-      const created = form.id ? createdDrafts.current.get(form.id) : undefined
-      const localId = created?.id ?? form.id
+      // Autosave can create the canonical draft while the permissions dialog is open.
+      // Resolve its ID only once the queue has settled. A conflict blocks publication.
+      await durableSaveQueue.current
+      const latestId = formRef.current.id ?? draftIdentity.current ?? form.id
+      const created = latestId ? createdDrafts.current.get(latestId) : undefined
+      const localId = created?.id ?? latestId
       const serverPayload = {
         legalAcceptance,
         title:        form.title,
@@ -779,7 +799,7 @@ export default function Editor() {
         serverBook = await updateBook.mutateAsync({
           id: localId,
           ...serverPayload,
-          expectedRevision: Number(created?.revision ?? form.revision),
+          expectedRevision: Number(created?.revision ?? formRef.current.revision ?? form.revision),
           expectedDraftRevision: cloudDraftRevision.current,
         })
         serverId = localId
@@ -788,6 +808,11 @@ export default function Editor() {
         serverId = serverBook.id
       }
 
+      void queryClient.invalidateQueries({queryKey:["gutenberg-catalog"]})
+      void queryClient.invalidateQueries({predicate: q => String(q.queryKey[0]).startsWith("/api/authors/")})
+      if (serverId && serverBook?.id === serverId && serverBook.status === "published") {
+        queryClient.setQueryData(["/api/books/:id",serverId], serverBook)
+      }
       // Edición de servidor (admin/clásico): NO se guarda en la lista local
       // del admin; vive en el servidor. Solo confirmar y volver.
       if (serverMeta) {
@@ -832,7 +857,7 @@ export default function Editor() {
       toast(finalStatus === "review"
         ? { title: "Correcciones guardadas", description: "La obra permanece en revisión hasta que administración la restaure." }
         : { title: "¡Historia publicada! ✦", description: "Ya visible para todos los lectores." })
-      setLocation("/library")
+      setLocation(finalStatus === "published" && serverId ? `/book/${serverId}` : "/library?tab=drafts")
     } catch (err) {
       setSaveStatus("error")
       if (err instanceof BookConflictError) {
@@ -849,7 +874,7 @@ export default function Editor() {
         toast({ title: "No se pudo guardar", description: err instanceof Error ? err.message : "Revisa tu conexión e inténtalo de nuevo." })
         return
       }
-      const id = form.id || Date.now()
+      const id = formRef.current.id || draftIdentity.current || form.id || Date.now()
       const book = { ...form, id, status: "draft" as const, localSavedAt: Date.now() }
       void saveDurableEditorDraft(id, book).catch(() => undefined)
       if (!isServerBookId(id)) {
@@ -864,6 +889,9 @@ export default function Editor() {
         title: "No se publicó",
         description: err instanceof Error ? err.message : "La copia quedó como borrador local. Revisa la conexión e inténtalo nuevamente.",
       })
+    } finally {
+      publicationLock.current = false
+      setPublishing(false)
     }
   }
 
@@ -909,7 +937,38 @@ export default function Editor() {
     }
   }
 
+  function editSection(index?: number) {
+    setTools(null)
+    if (index === undefined) {
+      setMetaOpen(true); setCoverTab("meta"); setFocusMode(false)
+      window.requestAnimationFrame(() => {
+        const target = !form.title.trim() || form.title.trim().length > 200 ? titleInput.current : synopsisInput.current
+        target?.focus(); target?.scrollIntoView({block:"center"})
+      })
+      return
+    }
+    setActiveChapter(index)
+    if (window.matchMedia("(max-width: 767px)").matches) setMetaOpen(false)
+    window.requestAnimationFrame(() => document.getElementById("writing-panel")?.scrollIntoView({block:"start"}))
+  }
+
+  function applyStructure(chapters: Chapter[], index: number) {
+    if (chapters === form.chapters || !chapters.length || chapters.length > MAX_SECTIONS) return
+    update("chapters", chapters)
+    editSection(index)
+  }
+
+  function divide() {
+    const parts = splitSection(form.chapters, activeChapter, textArea.current?.selectionStart ?? 0)
+    if (parts === form.chapters) {
+      toast({title:"Coloca el cursor entre dos partes del texto para dividir el capítulo."})
+      return
+    }
+    applyStructure(parts, activeChapter+1)
+  }
+
   function addChapter() {
+    if (form.chapters.length >= MAX_SECTIONS) return
     const n = form.chapters.length + 1
     setForm(f => ({ ...f, chapters: [...f.chapters, { title: `Capítulo ${n}`, content: "" }] }))
     setActiveChapter(form.chapters.length)
@@ -923,21 +982,24 @@ export default function Editor() {
     if (chapter?.content.trim() && !window.confirm(`¿Eliminar “${chapter.title || `Capítulo ${index + 1}`}”? Esta acción no se puede deshacer.`)) return
     const updated = form.chapters.filter((_, i) => i !== index)
     setForm(f => ({ ...f, chapters: updated }))
-    setActiveChapter(Math.min(activeChapter, updated.length - 1))
+    setActiveChapter(Math.min(index < activeChapter ? activeChapter - 1 : activeChapter, updated.length - 1))
     setManuscriptDirty(true)
     triggerAutoSave()
   }
 
   const gc           = genres.find(g => g.key === form.genre) || genres[0]
-  const totalWords   = form.chapters.reduce((acc, c) => acc + wordCount(c.content), 0)
-  const chapterWords = wordCount(form.chapters[activeChapter]?.content || "")
-  const publishingChecks = [
-    { label: t("title"), done: !!form.title.trim() },
-    { label: t("synopsis"), done: !!form.synopsis.trim() },
-    { label: t("profileBanner"), done: !!(form.coverUrl || form.coverFx?.layers?.back) },
-    { label: t("chapter"), done: form.chapters.some(chapter => wordCount(chapter.content) >= 50) },
-  ]
-  const publishingReady = publishingChecks.every(item => item.done)
+  const stats = useMemo(() => form.chapters.map(chapter => {
+    let result = statsCache.current.get(chapter)
+    if (!result) {
+      result = sectionStats(chapter.content)
+      statsCache.current.set(chapter, result)
+    }
+    return result
+  }), [form.chapters])
+  const report = useMemo(() => reviewManuscript(form, stats), [form, stats])
+  const totalWords = report.words
+  const chapterWords = stats[activeChapter]?.words || 0
+  const allowChapters = form.type !== "story" || form.chapters.length > 1
   const directionUrl = buildDirectionWorkspaceUrl(form.id, activeChapter)
 
   function openDirectionWorkspace() {
@@ -968,12 +1030,17 @@ export default function Editor() {
 
   return (
     <div className="min-h-screen bg-black text-zinc-300 overflow-x-hidden">
+      {tools && <ManuscriptPanel initial={tools} book={form} index={activeChapter} report={report} stats={stats}
+        classic={serverMeta?.gutenbergId} edit={editSection} apply={applyStructure} onClose={()=>setTools(null)}
+        publish={()=>{ setTools(null); void publish() }} />}
+      {publishing && <div className="fixed inset-0 z-[905] grid place-items-center bg-black/80 text-white" role="status">Guardando la edición…</div>}
       {showRights && <PublicationConsent category={form.type} classic={!!serverMeta?.isClassic} onConfirm={resolveRights} onCancel={() => resolveRights(null)} />}
 
       {saveError && <div role="alert" className="fixed bottom-4 left-4 right-4 z-[100] mx-auto max-w-xl rounded-xl border border-amber-200/40 bg-zinc-950 p-4 text-sm text-amber-100">
         <p>{saveError}</p><button className="mt-2 min-h-11 rounded-lg border border-white/30 px-4 text-white" onClick={saveDraft}>Reintentar guardado</button>
       </div>}
 
+      <fieldset className="m-0 min-w-0 border-0 p-0" disabled={publishing || showRights}>
       {/* ── BARRA SUPERIOR ── */}
       <div
         className="fixed top-0 left-0 right-0 z-50 flex items-center justify-between px-3 sm:px-4 py-2.5"
@@ -1000,15 +1067,12 @@ export default function Editor() {
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+        <div className="flex min-w-0 max-w-[72%] shrink-0 items-center gap-0.5 overflow-x-auto sm:gap-2">
           {isServerBookId(form.id) && form.id && form.revision && !loadingServer && <RevisionHistory key={form.id} id={form.id} revision={form.revision} restore={restoreRevision} backup={backupDraft} />}
           <button
-            onClick={() => setShowChecklist(value => !value)}
-            className="relative hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-sans"
-            style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)", color: publishingReady ? "#86efac" : "rgba(255,255,255,0.45)" }}
-            aria-expanded={showChecklist}
-          >
-            <ListChecks className="w-3.5 h-3.5" /> {publishingChecks.filter(item => item.done).length}/{publishingChecks.length}
+            onClick={() => setTools("check")} aria-label="Revisar manuscrito" data-testid="editor-check"
+            className="grid min-h-11 min-w-9 place-items-center rounded-lg border border-white/10 text-amber-100 sm:min-w-11">
+            <ListChecks size={17} />
           </button>
           <button
             onClick={() => setFocusMode(value => !value)}
@@ -1064,7 +1128,7 @@ export default function Editor() {
 
           <motion.button
             whileTap={{ scale: 0.93 }}
-            onClick={publish}
+            onClick={() => setTools("check")} disabled={publishing}
             className="flex min-h-11 items-center gap-1 rounded-lg px-2.5 text-xs font-sans font-semibold"
             style={{
               background: `linear-gradient(135deg, ${gc.glow}cc, ${gc.color})`,
@@ -1077,15 +1141,6 @@ export default function Editor() {
           </motion.button>
         </div>
       </div>
-
-      <AnimatePresence>
-        {showChecklist && (
-          <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} className="fixed right-4 top-16 z-[70] w-64 rounded-2xl border border-white/10 bg-zinc-950/95 p-4 shadow-2xl backdrop-blur-xl">
-            <p className="mb-3 text-xs uppercase tracking-[.2em] text-white/65">Publicación</p>
-            <div className="space-y-2">{publishingChecks.map(item => <div key={item.label} className="flex items-center gap-2 text-xs"><span className={`grid h-4 w-4 place-items-center rounded-full ${item.done ? "bg-emerald-300/20 text-emerald-200" : "bg-white/5 text-white/65"}`}>{item.done && <Check className="h-3 w-3" />}</span><span className={item.done ? "text-white/65" : "text-white/65"}>{item.label}</span></div>)}</div>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       {/* ── LAYOUT PRINCIPAL ── */}
       <div className={`pt-16 flex flex-col md:flex-row md:gap-0 mx-auto transition-[max-width] duration-300 ${focusMode ? "max-w-4xl" : "max-w-6xl"}`}>
@@ -1192,6 +1247,7 @@ export default function Editor() {
                               {label}
                             </label>
                             <input
+                              ref={field === "title" ? titleInput : undefined}
                               value={(form as any)[field]}
                               onChange={e => update(field, e.target.value)}
                               readOnly={field === "author" && (!serverMeta || serverMeta.isClassic)}
@@ -1272,6 +1328,7 @@ export default function Editor() {
                             Sinopsis
                           </label>
                           <textarea
+                            ref={synopsisInput}
                             value={form.synopsis}
                             onChange={e => update("synopsis", e.target.value)}
                             placeholder={t("synopsisPlaceholder")}
@@ -1361,10 +1418,16 @@ export default function Editor() {
         </div>}
 
         {/* ── PANEL DERECHO — ESCRITURA ── */}
-        <div className="flex-1 flex flex-col min-h-[calc(100vh-64px)]">
+        <div id="writing-panel" className="min-w-0 scroll-mt-16 flex-1 flex flex-col min-h-[calc(100vh-64px)]">
+          <div className="flex flex-wrap items-center gap-x-4 border-b border-white/10 px-4 text-sm text-stone-200">
+            <button className="min-h-11 text-amber-100" data-testid="editor-preview" onClick={()=>setTools("preview")}>Vista previa</button>
+            <button className="min-h-11" data-testid="editor-organize" onClick={()=>setTools("organize")}>Índice</button>
+            <button className="min-h-11" data-testid="editor-import" onClick={()=>setTools("import")}>Importar TXT</button>
+            <button className="min-h-11 sm:hidden" onClick={()=>setFocusMode(!focusMode)}>{focusMode ? "Salir del enfoque" : "Enfoque"}</button>
+          </div>
 
           {/* Tabs de capítulos */}
-          {form.type === "book" && (
+          {allowChapters && (
             <div
               className="flex items-center gap-1.5 px-4 py-2.5 overflow-x-auto border-b"
               style={{ borderColor: "rgba(255,255,255,0.06)" }}
@@ -1399,7 +1462,7 @@ export default function Editor() {
                 </div>
               ))}
               <button
-                onClick={addChapter}
+                disabled={form.chapters.length >= MAX_SECTIONS} onClick={addChapter}
                 className="flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-3 text-xs font-sans"
                 style={{
                   background: "transparent",
@@ -1422,7 +1485,7 @@ export default function Editor() {
               transition={{ duration: 0.14 }}
               className="flex flex-col flex-1 px-4 sm:px-8 py-4 gap-3"
             >
-              {form.type === "book" && (
+              {allowChapters && (
                 <input
                   value={form.chapters[activeChapter]?.title || ""}
                   onChange={e => updateChapter(activeChapter, "title", e.target.value)}
@@ -1433,6 +1496,7 @@ export default function Editor() {
               )}
 
               <textarea
+                ref={textArea}
                 value={form.chapters[activeChapter]?.content || ""}
                 onChange={e => updateChapter(activeChapter, "content", e.target.value)}
                 aria-label={t("chapterContentPlaceholder")}
@@ -1445,6 +1509,8 @@ export default function Editor() {
                 }}
               />
 
+              {allowChapters && <button data-testid="editor-split" className="min-h-11 self-start rounded-lg border border-white/15 px-3 text-sm text-amber-100 disabled:opacity-40"
+                disabled={form.chapters.length >= MAX_SECTIONS} onMouseDown={e=>e.preventDefault()} onClick={divide}>Dividir en el cursor</button>}
               {/* Pie */}
               <div className="flex items-center justify-between py-1 border-t"
                 style={{ borderColor: "rgba(255,255,255,0.05)" }}>
@@ -1459,6 +1525,7 @@ export default function Editor() {
           </AnimatePresence>
         </div>
       </div>
+      </fieldset>
     </div>
   )
 }

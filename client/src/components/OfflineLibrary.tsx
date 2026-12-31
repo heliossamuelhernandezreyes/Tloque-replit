@@ -1,3 +1,4 @@
+import { registerReading } from "@shared/pulse"
 import { useReadingPlace } from "@/hooks/use-reading-place"
 import { columnWidth, readerAccent, readerCopy, readerType } from "@/lib/reader-design"
 import { estimateMinutes, resumeStatus } from "@shared/reading-place"
@@ -69,6 +70,7 @@ function OfflineReader({ book, onClose }: { book: any; onClose: () => void }) {
       accountStorage.setItem(maxKey, String(Math.min(chapters.length - 1, Math.max(chapter, Number.isSafeInteger(previous) ? previous : 0))))
       accountStorage.setItem(`reading_updated_${book.id}`, String(Date.now()))
       accountStorage.setItem("lastReading", `/read/${book.id}/${chapter + 1}`)
+      registerReading(accountStorage, book, chapters.length)
     } catch { setNotice("unavailable") }
   }, [book.id, chapter, chapters.length, setNotice])
 
