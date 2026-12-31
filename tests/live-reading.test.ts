@@ -6,6 +6,8 @@ import { compileMusicBrainScore } from "../shared/music-brain"
 import { ORCHESTRAL_SYNTH_MAX_SOURCES } from "../shared/orchestral-synthesis"
 import { resonantStringModes } from "../shared/resonant-strings"
 import { reserveOrchestralSynthSources } from "../client/src/audio/OrchestralSynthVoice"
+import { buildOrchestralSynthRenderUnits } from "../client/src/audio/OrchestralSynthPlan"
+import { buildPerformedRecipeV2 } from "../client/src/audio/PerformanceEngine"
 import { scheduleDeckFade } from "../client/src/audio/NativeSampleScoreEngine"
 
 const reading: LiveReading = { bookId: "123", chapterIndex: 1, revision: 1, palette: "scene" }
@@ -51,6 +53,13 @@ test("la interpretación local preserva el ritmo, usa solo el sintetizador y res
   assert.equal(renderer.render({ ...reading, chapterIndex: 2 }, score, "pausa").regionId, "book-theme")
   assert.equal(renderer.render(reading, null).regionId, "book-theme")
   assert.equal(LIVE_READING_VERSION, "tloque-live-reading-v1")
+})
+
+test("el plan compartido en vivo y en WAV conserva los gestos del director", () => {
+  const recipe = new LiveReadingRenderer().render({ ...reading, palette: "strings" }, null).recipe!
+  const ids = new Set(recipe.plan.tracks.map(track => track.id))
+  const plan = buildPerformedRecipeV2(recipe)
+  assert.deepEqual(buildOrchestralSynthRenderUnits(recipe, ids, plan.performance), buildOrchestralSynthRenderUnits(recipe, ids))
 })
 
 test("resonancia dependiente del registro y el ataque sin exceder el presupuesto", () => {

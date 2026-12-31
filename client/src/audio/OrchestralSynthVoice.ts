@@ -144,10 +144,16 @@ export function scheduleOrchestralSynthVoice(context: BaseAudioContext, destinat
     envelope.connect(phrasing); phrasing.connect(tone); tone.connect(destination)
     nodes.push(envelope, phrasing, tone)
     let remaining = sourceCount + (profile.noise > 0 ? 1 : 0)
-    const cleanup = (source: AudioScheduledSourceNode) => source.addEventListener("ended", () => {
-      source.disconnect()
-      if (--remaining === 0) for (const node of nodes) node.disconnect()
-    }, { once: true })
+    // Offline rendering runs ahead of the JS event queue. Disconnecting a short
+    // hammer transient from an ended callback can change summation mid-render.
+    const offline = typeof (context as OfflineAudioContext).startRendering === "function"
+    const cleanup = (source: AudioScheduledSourceNode) => {
+      if (offline) return
+      source.addEventListener("ended", () => {
+        source.disconnect()
+        if (--remaining === 0) for (const node of nodes) node.disconnect()
+      }, { once: true })
+    }
     for (let member = 0; member < sourceCount; member++) {
       const oscillator = context.createOscillator()
       const memberGain = context.createGain()

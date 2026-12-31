@@ -28,8 +28,11 @@ function canUseContinuousStringVoice(instrument: string, event: OrchestralSynthP
 
 /** The same phrase director serves recorded and synthesized instruments. Empty
  * manifests mean no fabricated sample, true-legato or keyswitch capabilities. */
-export function buildOrchestralSynthPlan(recipe: LinearScoreRecipeV2, trackIds: ReadonlySet<string>) {
-  const performance = buildPerformancePlan(recipe, [])
+export function buildOrchestralSynthPlan(
+  recipe: LinearScoreRecipeV2,
+  trackIds: ReadonlySet<string>,
+  performance = buildPerformancePlan(recipe, []),
+) {
   const previousByTrack = new Map<string, LinearScoreRecipeV2["plan"]["events"][number]>()
   const planned: OrchestralSynthPlannedEvent[] = []
   for (let eventIndex = 0; eventIndex < recipe.plan.events.length; eventIndex += 1) {
@@ -74,12 +77,16 @@ export function buildOrchestralSynthPlan(recipe: LinearScoreRecipeV2, trackIds: 
 /** Collapse only explicitly connected monophonic string events into one physical
  * voice. Chords, rests, phrase boundaries and unsupported gestures remain
  * independent render units, so grouping never rewrites authored notes. */
-export function buildOrchestralSynthRenderUnits(recipe: LinearScoreRecipeV2, trackIds: ReadonlySet<string>): OrchestralSynthRenderUnit[] {
+export function buildOrchestralSynthRenderUnits(
+  recipe: LinearScoreRecipeV2,
+  trackIds: ReadonlySet<string>,
+  performance = buildPerformancePlan(recipe, []),
+): OrchestralSynthRenderUnit[] {
   const tracks = new Map(recipe.plan.tracks.map(track => [track.id, track]))
   const units: OrchestralSynthRenderUnit[] = []
   const activePhraseByTrack = new Map<string, Extract<OrchestralSynthRenderUnit, { kind: "string-phrase" }>>()
 
-  for (const event of buildOrchestralSynthPlan(recipe, trackIds)) {
+  for (const event of buildOrchestralSynthPlan(recipe, trackIds, performance)) {
     const track = tracks.get(event.trackId)
     if (!track || !canUseContinuousStringVoice(track.instrument, event)) {
       activePhraseByTrack.delete(event.trackId)

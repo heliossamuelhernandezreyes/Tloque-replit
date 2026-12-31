@@ -19,7 +19,7 @@ import { schedulePhysicalReedVoice } from "./PhysicalReedModel"
 import { scheduleFallbackSynthVoice } from "./FallbackScoreSynth"
 import { reserveOrchestralSynthSources, scheduleOrchestralSynthVoice } from "./OrchestralSynthVoice"
 import { buildOrchestralSynthRenderUnits } from "./OrchestralSynthPlan"
-import { prepareOrchestralStringDsp, scheduleOrchestralStringPhrase } from "./OrchestralStringVoice"
+import { isBowedOrchestralString, prepareOrchestralStringDsp, scheduleOrchestralStringPhrase } from "./OrchestralStringVoice"
 import { buildPerformedRecipeV2 } from "./PerformanceEngine"
 import { scoreTrackExpression, scoreTrackTimbre } from "./ScoreAudioMath"
 import { fetchAudioResource } from "./AudioResourceCache"
@@ -216,11 +216,11 @@ export async function renderTloqueScoreWithNativeSamplePackToWav(
 
   options.onProgress?.(0.20)
   const context = new OfflineAudioContext(2, totalFrames, profile.sampleRate)
-  await prepareOrchestralStringDsp(context)
+  if (!orchestralSynthesis || recipe.plan.tracks.some(track => isBowedOrchestralString(track.instrument))) await prepareOrchestralStringDsp(context)
   const index = buildNativeRecipeIndex(recipe)
   const gestureByEventIndex = new Map(universalPerformance.events.map(decision => [decision.eventIndex, decision.gesture] as const))
   const conductorByEventIndex = new Map(universalPerformance.events.map(decision => [decision.eventIndex, decision.conductor] as const))
-  const hybridPerformance = buildNativeHybridPerformancePlan(performedRecipe, gestureByEventIndex, conductorByEventIndex)
+  const hybridPerformance = orchestralSynthesis ? null : buildNativeHybridPerformancePlan(performedRecipe, gestureByEventIndex, conductorByEventIndex)
   const graph = createNativeRenderGraph(context, index.trackById, context.destination, orchestralSynthesis && options.liveReading)
   for (const track of recipe.plan.tracks) {
     const timbre = scoreTrackTimbre(track)
@@ -290,7 +290,7 @@ export async function renderTloqueScoreWithNativeSamplePackToWav(
     }
   }
 
-  for (const unit of buildOrchestralSynthRenderUnits(recipe, fallbackTrackIds)) {
+  for (const unit of buildOrchestralSynthRenderUnits(recipe, fallbackTrackIds, universalPerformance)) {
     const event = unit.kind === "event" ? unit.event : unit.events[0]
     const track = index.trackById.get(event.trackId), destination = graph.trackGain.get(event.trackId)
     if (!track || !destination) continue
@@ -311,7 +311,7 @@ export async function renderTloqueScoreWithNativeSamplePackToWav(
     if (count < expected) throw new Error("El render supera el presupuesto de voces sintéticas; reduce la polifonía o exporta por secciones")
   }
 
-  for (const unit of buildNativeHybridRenderUnits(hybridPerformance)) {
+  for (const unit of hybridPerformance ? buildNativeHybridRenderUnits(hybridPerformance) : []) {
     const decision = unit.kind === "event" ? unit.decision : unit.decisions[0]
     const { event } = decision
     const source = calibratedHybridSource(decision.source, options.hybridCalibrationSource)

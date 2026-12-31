@@ -22,7 +22,7 @@ import {
 import { scheduleFallbackSynthVoice } from "./FallbackScoreSynth"
 import { reserveOrchestralSynthSources, scheduleOrchestralSynthVoice } from "./OrchestralSynthVoice"
 import { buildOrchestralSynthPlan, buildOrchestralSynthRenderUnits } from "./OrchestralSynthPlan"
-import { prepareOrchestralStringDsp, scheduleOrchestralStringPhrase } from "./OrchestralStringVoice"
+import { isBowedOrchestralString, prepareOrchestralStringDsp, scheduleOrchestralStringPhrase } from "./OrchestralStringVoice"
 import { buildPerformedRecipeV2 } from "./PerformanceEngine"
 
 type Listener = (state: MusicState, cue: MusicCue | null) => void
@@ -138,7 +138,7 @@ export class NativeSampleScoreEngine {
       const index = buildNativeRecipeIndex(recipe)
       const gestureByEventIndex = new Map(universalPerformance.events.map(decision => [decision.eventIndex, decision.gesture] as const))
       const conductorByEventIndex = new Map(universalPerformance.events.map(decision => [decision.eventIndex, decision.conductor] as const))
-      const hybridPerformance = buildNativeHybridPerformancePlan(performedRecipe, gestureByEventIndex, conductorByEventIndex)
+      const hybridPerformance = orchestralSynthesis ? null : buildNativeHybridPerformancePlan(performedRecipe, gestureByEventIndex, conductorByEventIndex)
       const graph = createNativeRenderGraph(context, index.trackById, undefined, orchestralSynthesis && !!cue.liveReading)
       // Independent automation lanes prevent a TTS/volume update from cancelling
       // a transition or a quick second change from truncating an incoming fade.
@@ -158,7 +158,7 @@ export class NativeSampleScoreEngine {
         graph.createTrackPath(track.id, track.gain * timbre.level * scoreTrackExpression(track), track.brightness, track.pan)
       }
 
-      await prepareOrchestralStringDsp(context)
+      if (!orchestralSynthesis || recipe.plan.tracks.some(track => isBowedOrchestralString(track.instrument))) await prepareOrchestralStringDsp(context)
       if (playToken !== this.playToken) { void context.close(); return 0 }
 
       if (context.state === "running") await context.suspend()
@@ -272,7 +272,7 @@ export class NativeSampleScoreEngine {
         }
       }
 
-      const hybridUnits = cue.adaptiveDwell
+      const hybridUnits = !hybridPerformance ? [] : cue.adaptiveDwell
         ? hybridPerformance.decisions.map(decision => ({ kind: "event" as const, timeSeconds: decision.event.timeSeconds, decision }))
         : buildNativeHybridRenderUnits(hybridPerformance)
       for (const unit of hybridUnits) {
@@ -373,8 +373,8 @@ export class NativeSampleScoreEngine {
         })
       }
       const orchestralUnits = cue.adaptiveDwell && !cue.liveReading
-        ? buildOrchestralSynthPlan(recipe, fallbackTrackIds).map(event => ({ kind: "event" as const, timeSeconds: event.timeSeconds, event }))
-        : buildOrchestralSynthRenderUnits(recipe, fallbackTrackIds)
+        ? buildOrchestralSynthPlan(recipe, fallbackTrackIds, universalPerformance).map(event => ({ kind: "event" as const, timeSeconds: event.timeSeconds, event }))
+        : buildOrchestralSynthRenderUnits(recipe, fallbackTrackIds, universalPerformance)
       for (const unit of orchestralUnits) {
         const event = unit.kind === "event" ? unit.event : unit.events[0]
         const track = index.trackById.get(event.trackId), destination = graph.trackGain.get(event.trackId)

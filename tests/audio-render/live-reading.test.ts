@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { OfflineAudioContext as NodeOfflineAudioContext } from "node-web-audio-api"
-import { LiveReadingRenderer } from "../../shared/live-reading"
+import { LiveReadingRenderer, localReadingScore } from "../../shared/live-reading"
 import { scheduleOrchestralSynthVoice } from "../../client/src/audio/OrchestralSynthVoice"
 import { renderTloqueScoreWithNativeSamplePackToWav } from "../../client/src/audio/NativeSampleScoreExporter"
 import type { AudioRenderAnalysis } from "../../client/src/audio/AudioRenderAnalysis"
@@ -38,9 +38,12 @@ test("el martillo y la cuerda pulsada producen ataques y colas distintos, el sil
 })
 
 test("cuatro paletas, la misma partitura local a 48 kHz, niveles comparables y sin recorte", async t => {
+  // A short chapter keeps the peak memory of parallel offline contexts bounded.
+  const score = localReadingScore({ ...reading, palette: "scene" })
+  score.regions[0].endParagraph = 1
   const levels: number[] = []
   for (const palette of ["piano", "strings", "woodwinds", "scene"] as const) {
-    const recipe = engine.render({ ...reading, palette }, null).recipe!
+    const recipe = engine.render({ ...reading, palette }, score).recipe!
     let result: AudioRenderAnalysis | undefined
     await renderTloqueScoreWithNativeSamplePackToWav(recipe, "", {
       quality: "studio", liveReading: true, onAnalysis: analysis => { result = analysis },

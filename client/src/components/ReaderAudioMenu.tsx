@@ -2,12 +2,6 @@ import { accountStorage as localStorage } from "@/lib/account-context"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Check, Pause, Play, Download, ExternalLink, Headphones, Loader2, Music2, Volume2, VolumeX } from "lucide-react"
 import { useMusic } from "@/audio/MusicProvider"
-import {
-  cacheAudioResource,
-  cacheMusicBrainScoreResources,
-  isAudioResourceCached,
-  isMusicBrainScoreCached,
-} from "@/audio/AudioResourceCache"
 import { musicCueFor, type ChapterAudioAssignment } from "@/audio/catalog"
 import type { MusicBrainAudioLayer, MusicBrainScoreV1 } from "@shared/music-brain"
 import type { MusicCue } from "@/audio/MusicEngine"
@@ -148,9 +142,13 @@ export default function ReaderAudioMenu({
   useEffect(() => {
     if (!open || preference === "live") return
     let active = true
-    if (musicBrain) void isMusicBrainScoreCached(musicBrain, audioLayers).then(value => active && setCached(value))
-    else if (resource && soundtrack?.asset.sourceType !== "procedural") void isAudioResourceCached(resource).then(value => active && setCached(value))
-    else setCached(false)
+    setCached(false)
+    if (musicBrain || (resource && soundtrack?.asset.sourceType !== "procedural")) {
+      void import("@/audio/AudioResourceCache").then(cache => musicBrain
+        ? cache.isMusicBrainScoreCached(musicBrain, audioLayers)
+        : cache.isAudioResourceCached(resource)
+      ).then(value => active && setCached(value)).catch(() => {})
+    }
     return () => { active = false }
   }, [open, preference, resource, soundtrack?.asset.sourceType, musicBrain, audioLayers])
 
@@ -204,6 +202,7 @@ export default function ReaderAudioMenu({
     setDownloading(true)
     setDownloadError("")
     try {
+      const { cacheAudioResource, cacheMusicBrainScoreResources } = await import("@/audio/AudioResourceCache")
       if (musicBrain) await cacheMusicBrainScoreResources(musicBrain, undefined, audioLayers)
       else await cacheAudioResource(resource, soundtrack?.asset.sourceType === "soundfont" ? soundtrack.asset.packSha256 : "")
       setCached(true)
@@ -215,7 +214,7 @@ export default function ReaderAudioMenu({
   }
 
   const active = music.state === "playing" || music.state === "crossfading" || music.state === "loading"
-  const onLive = preference === "live" && activated
+  const onLive = preference === "live" && activated && settings.musicEnabled
   const performing = onLive && active
   const paused = onLive && music.state === "paused" && settings.musicEnabled
   const action = performing ? live[7] : paused ? live[8] : live[6]
@@ -244,15 +243,15 @@ export default function ReaderAudioMenu({
                   <p className="mt-1 text-xs leading-relaxed text-zinc-400">{live[1]}</p>
                 </div>
                 <button data-testid="live-play" aria-label={`${action} · ${live[0]}`}
-                  className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full bg-zinc-100 px-3 text-xs font-semibold text-zinc-950"
+                  className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full bg-zinc-100 px-3 text-sm font-semibold text-zinc-950"
                   onClick={() => performing || paused ? music.toggle() : chooseLive(palette)}>
                   {performing ? <Pause size={15} /> : <Play size={15} />}{action}
                 </button>
               </div>
-              <div className="mt-2 grid grid-cols-2 gap-1 min-[400px]:grid-cols-4" role="group" aria-label={live[0]}>
+              <div className="mt-2 grid grid-cols-2 gap-1 min-[460px]:grid-cols-4" role="group" aria-label={live[0]}>
                 {palettes.map((item, index) => (
                   <button key={item} data-testid={`live-${item}`} aria-pressed={item === palette}
-                    className="min-h-11 rounded-lg bg-black/25 px-1 text-xs text-zinc-300 aria-pressed:bg-white/15 aria-pressed:font-semibold aria-pressed:text-white"
+                    className="min-h-11 rounded-lg bg-black/25 px-1 text-sm text-zinc-300 aria-pressed:bg-white/15 aria-pressed:font-semibold aria-pressed:text-white"
                     onClick={() => { if (item !== palette || !performing) chooseLive(item) }}>
                     {live[index + 2]}
                   </button>
