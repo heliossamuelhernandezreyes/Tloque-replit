@@ -216,6 +216,63 @@ try {
   await reader.context.close()
   })
 
+  await scenario("local music on an undirected book, pause, palette, chapter and stop", async () => {
+    const { page } = await setup()
+    await page.setViewportSize({ width: 320, height: 640 })
+    // Observe the real destination without replacing any source or clock.
+    await page.addInitScript(() => {
+      const connect = AudioNode.prototype.connect
+      window.readerOutputs = []
+      AudioNode.prototype.connect = function (destination, ...args) {
+        const result = connect.call(this, destination, ...args)
+        if (destination === this.context.destination && this.context instanceof AudioContext) {
+          const analyser = this.context.createAnalyser()
+          connect.call(this, analyser)
+          window.readerOutputs.push(analyser)
+        }
+        return result
+      }
+    })
+    const resources = []
+    page.on("request", r => resources.push(new URL(r.url()).pathname))
+    await page.goto(origin + "/read/123/1")
+    const audio = page.getByTestId("reader-audio")
+    const panel = page.getByTestId("live-reader")
+    const playing = chapter => page.locator(`[data-testid="live-reader"][data-state="playing"][data-engine="synth"][data-chapter="${chapter}"]`).waitFor()
+    await audio.click()
+    await panel.waitFor()
+    assert.equal(await panel.getAttribute("data-state"), "idle")
+    assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    await page.getByTestId("live-piano").click()
+    await playing(0)
+    await page.waitForFunction(() => window.readerOutputs.some(analyser => {
+      const samples = new Float32Array(analyser.fftSize)
+      analyser.getFloatTimeDomainData(samples)
+      return samples.some(value => Math.abs(value) > 0.0001)
+    }))
+    await page.getByTestId("live-play").click()
+    await page.locator('[data-testid="live-reader"][data-state="paused"]').waitFor()
+    await page.getByTestId("live-play").click()
+    await playing(0)
+    await page.getByTestId("live-strings").click()
+    await page.waitForFunction(() => window.readerOutputs.length >= 2)
+    await playing(0)
+    await page.keyboard.press("Escape")
+    await panel.waitFor({ state: "hidden" })
+    await page.getByTestId("reader-chapter").selectOption("1")
+    await page.waitForURL("**/read/123/2")
+    await audio.focus()
+    await audio.click()
+    await playing(1)
+    await page.getByTestId("music-off").click()
+    await page.locator('[data-testid="reader-audio"][data-state="idle"]').waitFor()
+    await page.waitForFunction(() => window.readerOutputs.every(a => a.context.state === "closed"))
+    assert.deepEqual(resources.filter(p => /sample-packs|soundfonts|\\.(mp3|wav|ogg|flac|m4a)$/i.test(p)), [])
+    await page.reload()
+    await audio.click()
+    assert.equal(await panel.getAttribute("data-state"), "idle")
+  })
+
   await scenario("narrow reader, 160 chapters, delayed recommendations", async () => {
     const { page, context, state } = await setup()
     await page.setViewportSize({ width: 320, height: 640 })

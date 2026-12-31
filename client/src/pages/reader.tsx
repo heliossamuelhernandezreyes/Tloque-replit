@@ -192,13 +192,8 @@ function ReaderForBook() {
   }, [experienceData?.musicBrain, experienceData?.audioLayers, music.loadExperience])
 
   useEffect(() => {
-    if (soundtrack || experienceData?.musicBrain) return
-    music.stop()
-  }, [activeChapter, soundtrack?.assetId, experienceData?.musicBrain, music.stop])
-
-  useEffect(() => {
     const profile = experienceData?.profile
-    if (!profile) return
+    if (!profile) { music.direct(0.35, false, 0.5); return }
     const decision = resolveNarrativeRegion(
       profile,
       attention.progress,
@@ -218,6 +213,7 @@ function ReaderForBook() {
     )
   }, [
     experienceData?.profile,
+    activeChapter,
     attention.progress,
     attention.confidence,
     music.direct,
@@ -641,7 +637,7 @@ function ReaderForBook() {
 
         <div className="flex shrink-0 items-center gap-1">
           <button className="min-h-11 min-w-11 rounded-lg border border-current/30 px-2 text-base" style={{ color: headerText }} aria-label={t("sectionReading")} onClick={() => { reader.flush(); setShowReadingSettings(true) }}>Aa</button>
-          {(soundtrack || experienceData?.musicBrain || book?.spotifyLink) && <OptionalPanel label="Audio sin conexión"><ReaderAudioMenu bookId={bookId || "book"} soundtrack={soundtrack} musicBrain={experienceData?.musicBrain ?? null} audioLayers={experienceData?.audioLayers ?? []} spotifyLink={book?.spotifyLink || ""} accent={gc.color} iconColor={headerText} /></OptionalPanel>}
+          <OptionalPanel label="Audio de lectura"><ReaderAudioMenu bookId={bookId || "book"} chapterIndex={activeChapter} revision={book?.revision || 1} soundtrack={soundtrack} musicBrain={experienceData?.musicBrain ?? null} audioLayers={experienceData?.audioLayers ?? []} spotifyLink={book?.spotifyLink || ""} accent={gc.color} iconColor={headerText} /></OptionalPanel>
           {/* Botón de lectura en voz alta */}
           {ttsSupported && (
             <motion.button

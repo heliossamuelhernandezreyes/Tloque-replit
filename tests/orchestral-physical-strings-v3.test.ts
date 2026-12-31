@@ -60,8 +60,8 @@ function pcmHash(buffer: AudioBuffer) {
   return createHash("sha256").update(new Uint8Array(buffer.getChannelData(0).buffer)).digest("hex")
 }
 
-test("V5 versiona el renderer con continuidad acústica y reconoce sólo cuerdas frotadas", () => {
-  assert.equal(ORCHESTRAL_SYNTH_VERSION, "tloque-orchestral-synth-v5-acoustic-continuity")
+test("V6 versiona el renderer con continuidad acústica y reconoce sólo cuerdas frotadas", () => {
+  assert.equal(ORCHESTRAL_SYNTH_VERSION, "tloque-orchestral-synth-v6-resonant-strings")
   assert.equal(ORCHESTRAL_STRING_DSP_VERSION, "tloque-bowed-string-dsp-v3")
   assert.equal(ORCHESTRAL_STRING_WORKLET_PROCESSOR, "tloque-bowed-string-v3")
   assert.equal(isBowedOrchestralString("strings.violin"), true)

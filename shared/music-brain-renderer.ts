@@ -1,3 +1,4 @@
+import { ORCHESTRAL_SYNTH_MODULE_ID } from "./orchestral-synthesis"
 import {
   MUSIC_BRAIN_CONTENT_MODE,
   MUSIC_BRAIN_KNOWLEDGE_VERSION,
@@ -16,6 +17,9 @@ import {
 } from "./tloque-score-v2"
 
 export const MUSIC_BRAIN_RENDERER_VERSION = "tloque-music-brain-renderer-v2" as const
+
+export type ReadingPalette = "scene" | "piano" | "strings" | "woodwinds"
+export const LIVE_READING_VERSION = "tloque-live-reading-v1" as const
 
 export interface MusicBrainRegionRenderV1 {
   rendererVersion: typeof MUSIC_BRAIN_RENDERER_VERSION
@@ -196,7 +200,22 @@ export function renderMusicBrainRegion(
   input: MusicBrainScoreV1,
   requestedRegionId?: string | null,
 ): MusicBrainRegionRenderV1 {
+  return renderRegion(input, compileMusicBrainScore(input), requestedRegionId)
+}
+
+/** Keep the compiled timeline only for the life of this chapter. The renderer
+ * accepts score data only, never prose or audio locations. */
+export function createLiveRegionRenderer(input: MusicBrainScoreV1) {
   const compilation = compileMusicBrainScore(input)
+  return (palette: ReadingPalette, regionId?: string | null) => renderRegion(input, compilation, regionId, palette)
+}
+
+function renderRegion(
+  input: MusicBrainScoreV1,
+  compilation: ReturnType<typeof compileMusicBrainScore>,
+  requestedRegionId?: string | null,
+  palette?: ReadingPalette,
+): MusicBrainRegionRenderV1 {
   const region = compilation.plan.regions.find(candidate => candidate.regionId === requestedRegionId)
     ?? compilation.plan.regions[0]
   const base = {
@@ -213,7 +232,13 @@ export function renderMusicBrainRegion(
   const beatsPerBar = region.meter[0]
   const beatSeconds = 60 / region.bpm
   const directionRegion = input.regions.find(candidate => candidate.id === region.regionId)
-  const tracks = orchestrationForRegion(input, region, directionRegion?.layerTags ?? [])
+  const tags = palette && palette !== "scene" ? [palette] : directionRegion?.layerTags ?? []
+  const tracks = orchestrationForRegion(input, region, tags)
+  if (palette === "piano") {
+    for (const track of Object.values(tracks)) {
+      Object.assign(track, CHOICES.motion.felt_keys[0], { vibrato: 0 })
+    }
+  }
   const notes = notesForMusicBrainRegion(compilation.timeline, region.regionId)
   const grouped = new Map<string, MusicBrainNoteEventV1[]>()
   for (const note of notes) {
@@ -254,14 +279,14 @@ export function renderMusicBrainRegion(
   const safeTitle = region.regionId.replace(/["\r\n]/g, " ").slice(0, 96)
   const source = [
     "TLOQUE_SCORE 2",
-    `title "Music Brain · ${safeTitle}" // renderer=${MUSIC_BRAIN_RENDERER_VERSION} score=${input.version} rule=${input.ruleVersion} knowledge=${input.knowledgeVersion} content=${input.contentMode} book=${input.bookId} chapter=${input.chapterIndex} revision=${input.sourceRevision} region=${fnv1a(region.regionId)}`,
+    `title "Music Brain · ${safeTitle}" // renderer=${MUSIC_BRAIN_RENDERER_VERSION} score=${input.version} rule=${input.ruleVersion} knowledge=${input.knowledgeVersion} content=${input.contentMode} book=${input.bookId} chapter=${input.chapterIndex} revision=${input.sourceRevision} region=${fnv1a(region.regionId)}${palette ? ` live=${LIVE_READING_VERSION} palette=${palette}` : ""}`,
     `tempo ${region.bpm}`,
     `meter ${region.meter[0]}/${region.meter[1]}`,
     "loop true",
     `seed ${input.seed}`,
     "humanize 0",
     "quality studio",
-    "module native-auto",
+    palette ? `module ${ORCHESTRAL_SYNTH_MODULE_ID}` : "module native-auto",
     ...Object.values(tracks).map(track =>
       `track ${track.id} synth=${track.synth} instrument=${track.instrument} program=${track.program} role=${track.role} gain=${numberToken(track.gain)} pan=${numberToken(track.pan)} attack=${numberToken(track.attack)} release=${numberToken(track.release)} expression=${numberToken(track.expression)} brightness=${numberToken(track.brightness)} vibrato=${numberToken(track.vibrato)} timbre=${track.timbre}`),
     `section ${sectionId} form=custom bars=${totalBars} repeat=1 fade=${Math.min(16, beatsPerBar)} tempo=${region.bpm} rubato=0`,

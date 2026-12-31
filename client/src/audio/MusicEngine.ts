@@ -1,3 +1,4 @@
+import type { LiveReading } from "@shared/live-reading"
 import { AudioTransition } from "./AudioTransition"
 import { cachedObjectUrl } from "./AudioResourceCache"
 import type { MusicBrainAudioLayer } from "@shared/music-brain"
@@ -30,6 +31,8 @@ export interface MusicCue {
   fallbackInstrumentIds?: readonly string[]
   /** Enables deterministic thinning/variation while a narrative region dwells. */
   adaptiveDwell?: boolean
+  /** Explicit local performance, never select recorded layers or sample packs. */
+  liveReading?: LiveReading
   /** Published Fonoteca stems selected by stable Direction layer IDs. */
   adaptiveLayers?: readonly MusicBrainAudioLayer[]
 }

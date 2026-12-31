@@ -174,5 +174,5 @@ test("realtime y WAV consumen las mismas voces, interpretación y envolventes", 
   assert.match(sharedEnvelope, /dynamics: voice.dynamics/)
   assert.match(sharedEnvelope, /layerGainCurve: voice.layerGainCurve/)
   assert.match(readFileSync("client/src/audio/NativeSampleScoreEngine.ts", "utf8"), /scoreMonitorVolume\(this.master/)
-  assert.equal(ORCHESTRAL_SYNTH_VERSION, "tloque-orchestral-synth-v5-acoustic-continuity")
+  assert.equal(ORCHESTRAL_SYNTH_VERSION, "tloque-orchestral-synth-v6-resonant-strings")
 })

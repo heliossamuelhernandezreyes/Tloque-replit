@@ -49,7 +49,9 @@ function stableHash(value: string) {
 
 function dwellGain(cue: MusicCue, role: string, cycleOffset: number, cycleSeconds: number, eventKey: string) {
   if (!cue.adaptiveDwell || cycleSeconds <= 0) return 1
-  const cycle = Math.max(0, Math.floor((cycleOffset + 0.001) / cycleSeconds))
+  const elapsedCycles = Math.max(0, Math.floor((cycleOffset + 0.001) / cycleSeconds))
+  // Give long reading sessions room to breathe, then bring the theme back.
+  const cycle = cue.liveReading ? elapsedCycles % 5 : elapsedCycles
   if (cycle === 0) return 1
   const keep = (stride: number) => stableHash(`${eventKey}:${cycle}`) % stride === 0
   if (cycle === 1) return role === "pulse" ? (keep(2) ? 0.94 : 0) : 0.94
@@ -62,10 +64,20 @@ function dwellGain(cue: MusicCue, role: string, cycleOffset: number, cycleSecond
   return 0.68
 }
 
+/** Equal-power transition on the audio clock. A dedicated lane is used once. */
+export function scheduleDeckFade(param: AudioParam, start: number, duration: number, incoming: boolean) {
+  const curve = Float32Array.from({ length: 65 }, (_, index) => {
+    const t = (incoming ? index : 64 - index) / 64
+    return Math.sin(t * Math.PI / 2)
+  })
+  param.setValueCurveAtTime(curve, start, duration)
+}
+
 export class NativeSampleScoreEngine {
   private context: AudioContext | null = null
   private cue: MusicCue | null = null
   private output: GainNode | null = null
+  private fadeOut: GainNode | null = null
   private schedulerTimer = 0
   private startAtSeconds = 0
   private barSeconds = 0
@@ -127,8 +139,12 @@ export class NativeSampleScoreEngine {
       const gestureByEventIndex = new Map(universalPerformance.events.map(decision => [decision.eventIndex, decision.gesture] as const))
       const conductorByEventIndex = new Map(universalPerformance.events.map(decision => [decision.eventIndex, decision.conductor] as const))
       const hybridPerformance = buildNativeHybridPerformancePlan(performedRecipe, gestureByEventIndex, conductorByEventIndex)
-      const graph = createNativeRenderGraph(context, index.trackById)
-      const output = context.createGain(); output.gain.value = 0; graph.output.connect(output); output.connect(context.destination)
+      const graph = createNativeRenderGraph(context, index.trackById, undefined, orchestralSynthesis && !!cue.liveReading)
+      // Independent automation lanes prevent a TTS/volume update from cancelling
+      // a transition or a quick second change from truncating an incoming fade.
+      const fadeIn = context.createGain(), fadeOut = context.createGain(), output = context.createGain()
+      fadeIn.gain.value = 0
+      graph.output.connect(fadeIn); fadeIn.connect(fadeOut); fadeOut.connect(output); output.connect(context.destination)
 
       for (const { plan } of loaded) for (const track of plan.tracks) graph.createTrackPath(track.id, track.gain, track.brightness, track.pan)
       for (const group of physicalGroups) for (const trackId of group.trackIds) {
@@ -155,7 +171,7 @@ export class NativeSampleScoreEngine {
         fallbackInstrumentIds: orchestralSynthesis ? [] : fallbackInstruments,
         orchestralSynthesis,
       }
-      this.context = context; this.output = output; this.cue = runtimeCue
+      this.context = context; this.output = output; this.fadeOut = fadeOut; this.cue = runtimeCue
       const markFallback = (trackId: string, error: unknown) => {
         if (playToken !== this.playToken || this.context !== context) return
         fallbackTrackIds.add(trackId)
@@ -356,7 +372,7 @@ export class NativeSampleScoreEngine {
           }, startAt + cycleOffset),
         })
       }
-      const orchestralUnits = cue.adaptiveDwell
+      const orchestralUnits = cue.adaptiveDwell && !cue.liveReading
         ? buildOrchestralSynthPlan(recipe, fallbackTrackIds).map(event => ({ kind: "event" as const, timeSeconds: event.timeSeconds, event }))
         : buildOrchestralSynthRenderUnits(recipe, fallbackTrackIds)
       for (const unit of orchestralUnits) {
@@ -393,7 +409,8 @@ export class NativeSampleScoreEngine {
       await Promise.all(lookahead.pump(0))
       if (playToken !== this.playToken) { void context.close(); return 0 }
       const fadeSeconds = Math.max(0.08, Math.min(20, cue.crossfadeSeconds || 0.12))
-      output.gain.setValueAtTime(0, startAt); output.gain.linearRampToValueAtTime(this.targetVolume(), startAt + fadeSeconds)
+      output.gain.value = this.targetVolume()
+      scheduleDeckFade(fadeIn.gain, startAt, fadeSeconds, true)
       if (!this.paused) await context.resume()
       if (playToken !== this.playToken) { void context.close(); return 0 }
 
@@ -431,7 +448,7 @@ ${error.stack ?? ""}` : String(error))
   setDucked(value: boolean) { this.duckFactor = value ? 0.16 : 1; this.applyVolume() }
   setNarrativeDirection(intensity: number, silence: boolean, seconds: number) {
     this.narrativeGain = silence ? 0 : 0.72 + Math.max(0, Math.min(0.8, intensity)) * 0.35
-    if (this.context && this.output) { const now = this.context.currentTime; this.output.gain.cancelScheduledValues(now); this.output.gain.linearRampToValueAtTime(this.targetVolume(), now + Math.max(0.25, seconds)) }
+    this.applyVolume(Math.max(0.25, seconds))
   }
   secondsUntilNextBar(maxWaitSeconds = 4) {
     if (!this.context || this.barSeconds <= 0 || this.startAtSeconds <= 0) return 0
@@ -440,15 +457,13 @@ ${error.stack ?? ""}` : String(error))
     return Math.max(0, Math.min(maxWaitSeconds, next - elapsed))
   }
   fadeOutAndStop(seconds: number, delaySeconds = 0) {
-    const context = this.context, output = this.output
+    const context = this.context, output = this.fadeOut
     if (!context || !output) { this.stopRuntime(); return }
     const duration = Math.max(0.08, Math.min(20, seconds))
     const delay = Math.max(0, Math.min(4, delaySeconds))
     const now = context.currentTime
     const begins = now + delay
-    output.gain.cancelScheduledValues(begins)
-    output.gain.setValueAtTime(Math.max(0.0001, output.gain.value), begins)
-    output.gain.exponentialRampToValueAtTime(0.0001, begins + duration)
+    scheduleDeckFade(output.gain, begins, duration, false)
     window.clearInterval(this.retireTimer)
     this.retireTimer = window.setInterval(() => {
       if (this.context === context && !this.paused && context.currentTime >= begins + duration + .15) this.stopRuntime()
@@ -465,10 +480,18 @@ ${error.stack ?? ""}` : String(error))
   stop() { this.playToken += 1; this.loading = false; this.paused = false; this.stopRuntime(); this.cue = null; this.listener("idle", null) }
   dispose() { this.stop() }
   private targetVolume() { return scoreMonitorVolume(this.master, this.cue?.volume ?? 1, this.duckFactor, this.narrativeGain, this.cue?.monitoring === "reference") }
-  private applyVolume() { if (!this.context || !this.output) return; const now = this.context.currentTime; this.output.gain.cancelScheduledValues(now); if (this.targetVolume() === 0) this.output.gain.setValueAtTime(0, now); else this.output.gain.linearRampToValueAtTime(this.targetVolume(), now + 0.18) }
+  private applyVolume(seconds = 0.18) {
+    if (!this.context || !this.output) return
+    const now = this.context.currentTime, param = this.output.gain
+    const from = param.value, target = this.targetVolume()
+    param.cancelScheduledValues(now)
+    param.setValueAtTime(from, now)
+    param.linearRampToValueAtTime(target, now + (this.master === 0 ? 0.008 : seconds))
+  }
   private stopRuntime() {
     this.controller.abort(); window.clearInterval(this.retireTimer); this.retireTimer = 0
     window.clearInterval(this.schedulerTimer); this.schedulerTimer = 0
+    this.fadeOut?.disconnect(); this.fadeOut = null
     this.output?.disconnect(); this.output = null
     if (this.context) void this.context.close(); this.context = null
     this.startAtSeconds = 0

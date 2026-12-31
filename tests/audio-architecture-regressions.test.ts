@@ -86,7 +86,9 @@ test("el lector puede arrancar Music Brain sin soundtrack y muestra el tier real
   assert.match(menu, /title: "Music Brain"/)
   assert.match(menu, /playbackTier/)
   assert.match(menu, /cacheMusicBrainScoreResources/)
-  assert.match(reader, /soundtrack \|\| experienceData\?\.musicBrain \|\| book\?\.spotifyLink/)
+  assert.match(reader, /<ReaderAudioMenu .*chapterIndex=\{activeChapter\}/)
+  assert.doesNotMatch(reader, /spotifyLink\) && <OptionalPanel[^>]*><ReaderAudioMenu/)
+  assert.match(menu, /liveReading: \{ bookId: String\(bookId\), chapterIndex, revision, palette \}/)
   assert.match(reader, /music\.loadExperience/)
 })
 

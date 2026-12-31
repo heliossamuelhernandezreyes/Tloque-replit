@@ -1,0 +1,80 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { LiveReadingRenderer, localReadingScore, type LiveReading } from "../shared/live-reading"
+import { LIVE_READING_VERSION, renderMusicBrainRegion } from "../shared/music-brain-renderer"
+import { compileMusicBrainScore } from "../shared/music-brain"
+import { ORCHESTRAL_SYNTH_MAX_SOURCES } from "../shared/orchestral-synthesis"
+import { resonantStringModes } from "../shared/resonant-strings"
+import { reserveOrchestralSynthSources } from "../client/src/audio/OrchestralSynthVoice"
+import { scheduleDeckFade } from "../client/src/audio/NativeSampleScoreEngine"
+
+const reading: LiveReading = { bookId: "123", chapterIndex: 1, revision: 1, palette: "scene" }
+
+test("tema estable por obra, variación por capítulo y edición, también con IDs locales", () => {
+  for (const bookId of ["123", "draft-ñ", "gutenberg:19"]) {
+    const entry = { ...reading, bookId }
+    const first = localReadingScore(entry)
+    const second = localReadingScore({ ...entry, chapterIndex: 2 })
+    assert.deepEqual(first, localReadingScore(entry))
+    assert.deepEqual(first.leitmotifs, second.leitmotifs)
+    assert.equal(first.rootMidi, second.rootMidi)
+    assert.notEqual(first.seed, second.seed)
+    assert.notEqual(first.seed, localReadingScore({ ...entry, revision: 2 }).seed)
+    const { plan, timeline } = compileMusicBrainScore(first)
+    assert.ok(plan.regions.every(region => region.intensity <= 0.65 && region.maxPolyphony <= 6))
+    assert.ok(timeline.events.some(event => event.kind === "note" && event.voice === "leitmotif"))
+  }
+})
+
+test("la interpretación local preserva el ritmo, usa solo el sintetizador y respeta silencios", () => {
+  const renderer = new LiveReadingRenderer()
+  const base = localReadingScore(reading)
+  const score = { ...base, sourceRevision: 42, regions: [
+    { ...base.regions[0], id: "inicio", layerTags: ["cuerdas"] },
+    { ...base.regions[0], id: "pausa", startParagraph: 10, endParagraph: 12, silence: true },
+  ] }
+  const original = renderMusicBrainRegion(score, "inicio").recipe!
+  assert.equal(original.plan.moduleId, "native-auto")
+  const rhythm = (recipe: typeof original) => recipe.plan.events.map(event => [event.timeSeconds, event.durationSeconds, event.velocity])
+  for (const palette of ["scene", "piano", "strings", "woodwinds"] as const) {
+    const selection = { ...reading, palette }
+    const rendered = renderer.render(selection, score, "inicio")
+    assert.ok(rendered.recipe)
+    assert.equal(rendered.recipe.plan.moduleId, "orchestra-synth")
+    assert.equal(rendered.regionId, "inicio")
+    assert.deepEqual(rhythm(rendered.recipe), rhythm(original))
+    assert.ok(rendered.recipe.plan.tracks.every(track => track.instrument.startsWith(palette === "scene" ? "strings" : palette)))
+    assert.equal(renderer.render(selection, score, "pausa").recipe, null)
+    assert.deepEqual(renderer.render(selection, score, "inicio"), rendered)
+  }
+  assert.equal(renderer.render({ ...reading, bookId: "321" }, score, "pausa").regionId, "book-theme")
+  assert.equal(renderer.render({ ...reading, chapterIndex: 2 }, score, "pausa").regionId, "book-theme")
+  assert.equal(renderer.render(reading, null).regionId, "book-theme")
+  assert.equal(LIVE_READING_VERSION, "tloque-live-reading-v1")
+})
+
+test("resonancia dependiente del registro y el ataque sin exceder el presupuesto", () => {
+  const modes = (note: number, velocity: number) => resonantStringModes("piano.grand", note, velocity, false, 440 * 2 ** ((note - 69) / 12), 32_000)!
+  assert.ok(modes(60, 0.95).modes[4].weight > modes(60, 0.1).modes[4].weight)
+  assert.ok(modes(84, 0.5).modes[0].loss > modes(48, 0.5).modes[0].loss)
+  for (let midi = 21; midi <= 108; midi++) {
+    const partials = modes(midi, 0.6).modes
+    assert.equal(partials[0].ratio, 1)
+    assert.ok(partials.length <= 7)
+    assert.ok(partials.every(mode => mode.ratio * 440 * 2 ** ((midi - 69) / 12) < 32_000 * 0.42))
+  }
+  const ctx = { currentTime: 0 } as BaseAudioContext
+  assert.equal(reserveOrchestralSynthSources(ctx, 0, 1, ORCHESTRAL_SYNTH_MAX_SOURCES + 1), false)
+  assert.equal(reserveOrchestralSynthSources(ctx, 0, 1, ORCHESTRAL_SYNTH_MAX_SOURCES), true)
+  assert.equal(reserveOrchestralSynthSources(ctx, 0.8, 2, 1), false)
+  assert.equal(reserveOrchestralSynthSources(ctx, 1, 2, 1), true)
+})
+
+test("los dos fundidos conservan potencia incluso a mitad de la transición", () => {
+  const curves: Float32Array[] = []
+  const param = { setValueCurveAtTime: (curve: Float32Array) => curves.push(curve) } as unknown as AudioParam
+  for (const incoming of [true, false]) scheduleDeckFade(param, 0.03, 1.5, incoming)
+  assert.equal(curves[0][0], 0)
+  assert.equal(curves[1][0], 1)
+  assert.ok(curves[0].every((gain, index) => Math.abs(gain ** 2 + curves[1][index] ** 2 - 1) < 1e-6))
+})

@@ -29,6 +29,8 @@ const MAX_OFFLINE_TOTAL_FLOAT_BYTES = 300 * 1024 * 1024
 
 type HybridExportMode = "none" | "quality"
 export interface NativeSampleScoreExportOptions extends ScoreExportOptions {
+  /** Reproduce the local reader calibration for a synth-only listening test. */
+  liveReading?: boolean
   hybridMode?: HybridExportMode
   /** Diagnostic/certification renders must never become builtin synthesis after preflight. */
   strictNativeSources?: boolean
@@ -219,7 +221,7 @@ export async function renderTloqueScoreWithNativeSamplePackToWav(
   const gestureByEventIndex = new Map(universalPerformance.events.map(decision => [decision.eventIndex, decision.gesture] as const))
   const conductorByEventIndex = new Map(universalPerformance.events.map(decision => [decision.eventIndex, decision.conductor] as const))
   const hybridPerformance = buildNativeHybridPerformancePlan(performedRecipe, gestureByEventIndex, conductorByEventIndex)
-  const graph = createNativeRenderGraph(context, index.trackById, context.destination)
+  const graph = createNativeRenderGraph(context, index.trackById, context.destination, orchestralSynthesis && options.liveReading)
   for (const track of recipe.plan.tracks) {
     const timbre = scoreTrackTimbre(track)
     graph.createTrackPath(track.id, track.gain * timbre.level * scoreTrackExpression(track), track.brightness, track.pan)

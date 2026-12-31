@@ -1,3 +1,4 @@
+import { LiveReadingRenderer } from "@shared/live-reading"
 import { linearScoreRecipeFor, type LinearScoreRecipe } from "@shared/audio"
 import { instrumentManifestById } from "@shared/instrument-manifest"
 import { MusicEngine, type MusicCue, type MusicState } from "./MusicEngine"
@@ -26,6 +27,7 @@ export class HybridMusicEngine {
   private master = 0.35
   private ducked = false
   private state: MusicState = "idle"
+  private readonly live = new LiveReadingRenderer()
   private narrativeScore: MusicBrainScoreV1 | null = null
   private adaptiveLayers: readonly MusicBrainAudioLayer[] = []
   private narrativeCue: MusicCue | null = null
@@ -64,10 +66,11 @@ export class HybridMusicEngine {
     this.paused = false; this.deferredCue = null
     if (this.state === "loading") { this.active?.stop(); this.playbackQueue = Promise.resolve() }
     const token = ++this.playbackToken
-    if (cue.sourceType === "procedural" && this.narrativeScore) {
+    window.clearTimeout(this.silenceTimer)
+    if (!cue.liveReading) this.live.clear()
+    if (cue.sourceType === "procedural" && (this.narrativeScore || cue.liveReading)) {
       this.narrativeCue = cue
-      const rendered = renderMusicBrainRegion(this.narrativeScore, this.direction.regionId)
-      const adaptiveLayers = adaptiveLayersForRegion(this.narrativeScore, this.adaptiveLayers, rendered.regionId)
+      const { rendered, adaptiveLayers } = this.regionFor(cue)
       if (!rendered.silence && adaptiveLayers.length) {
         this.renderedRegionId = rendered.regionId
         await this.enqueuePlayback({ ...cue, sourceType: "adaptive", adaptiveLayers, loop: true }, token)
@@ -91,6 +94,16 @@ export class HybridMusicEngine {
       this.renderedRegionId = null
     }
     await this.enqueuePlayback(cue, token)
+  }
+
+  private regionFor(cue: MusicCue) {
+    if (cue.liveReading) {
+      const rendered = this.live.render(cue.liveReading, this.narrativeScore, this.direction.regionId)
+      return { rendered, adaptiveLayers: [] }
+    }
+    const score = this.narrativeScore!
+    const rendered = renderMusicBrainRegion(score, this.direction.regionId)
+    return { rendered, adaptiveLayers: adaptiveLayersForRegion(score, this.adaptiveLayers, rendered.regionId) }
   }
 
   private async playResolved(cue: MusicCue, token: number): Promise<void> {
@@ -132,7 +145,7 @@ export class HybridMusicEngine {
     const canUseRequestedEngine = Boolean(AudioContextClass)
       && (!needsWorklet || Boolean(AudioContextClass && "audioWorklet" in AudioContextClass.prototype))
     if (resolvedCue.sourceType !== "stream" && resolvedCue.sourceType !== "adaptive" && !canUseRequestedEngine) {
-      if (resolvedCue.url) {
+      if (resolvedCue.url && !resolvedCue.liveReading) {
         // Stay within this queue entry: enqueueing play() here would wait on
         // the very promise currently executing and permanently block playback.
         resolvedCue = { ...resolvedCue, sourceType: "stream" }
@@ -209,6 +222,9 @@ export class HybridMusicEngine {
     this.paused = false
     if (this.deferredCue) { const cue = this.deferredCue; this.deferredCue = null; await this.enqueuePlayback(cue, this.playbackToken); return }
     await this.active?.resume()
+    if (!this.active && this.narrativeCue && !this.direction.regionId && this.renderedRegionId) {
+      this.state = "playing"; this.listener("playing", this.narrativeCue); return
+    }
     if (this.direction.silence && this.direction.regionId && this.active) this.enterNarrativeSilence(this.direction.regionId, this.direction.seconds)
     if (!this.active && this.narrativeCue && this.direction.silence) { this.state = "playing"; this.listener("playing", this.narrativeCue) }
     if (!this.direction.silence && this.direction.regionId !== this.renderedRegionId && this.narrativeCue && this.narrativeScore) {
@@ -219,7 +235,9 @@ export class HybridMusicEngine {
     this.playbackToken += 1; this.metadataRevision += 1; this.deferredCue = null; this.paused = false
     this.playbackQueue = Promise.resolve()
     window.clearTimeout(this.silenceTimer)
-    this.active?.stop()
+    this.live.clear()
+    if (this.active) this.active.stop()
+    else { this.state = "idle"; this.listener("idle", null) }
     this.active = null
     this.narrativeCue = null
     this.renderedRegionId = null
@@ -238,9 +256,14 @@ export class HybridMusicEngine {
 
   private async playNarrativeRegion() {
     if (!this.narrativeCue || !this.narrativeScore) return
-    const rendered = renderMusicBrainRegion(this.narrativeScore, this.direction.regionId)
-    if (rendered.regionId === this.renderedRegionId || rendered.silence) return
-    const adaptiveLayers = adaptiveLayersForRegion(this.narrativeScore, this.adaptiveLayers, rendered.regionId)
+    const { rendered, adaptiveLayers } = this.regionFor(this.narrativeCue)
+    if (rendered.regionId === this.renderedRegionId) return
+    if (rendered.silence) {
+      this.direction.silence = true
+      this.active?.setNarrativeDirection(0, true, this.direction.seconds, rendered.regionId)
+      this.enterNarrativeSilence(rendered.regionId, this.direction.seconds)
+      return
+    }
     if (!rendered.recipe && !adaptiveLayers.length) return
     const token = ++this.playbackToken
     this.renderedRegionId = rendered.regionId
