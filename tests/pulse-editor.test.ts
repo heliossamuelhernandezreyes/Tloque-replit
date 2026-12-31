@@ -111,3 +111,18 @@ test("el índice impreso permanece en las páginas iniciales, sin capítulos fan
   assert.match(sections[1].content,/Parte de la casa/)
   assert.equal(sections[2].content,"Fin.")
 })
+
+test("los capítulos largos con número corto y los cortes de imprenta conservan todo el texto",()=>{
+  const heading="Capítulo IV. Donde la viajera encuentra de nuevo al guardián de la entrada"
+  const second="Capítulo VII. " + "Una historia sobre un pueblo distante y sus tradiciones ".repeat(2).trim()
+  const original = ["Una nota antes de que el","libro esté listo.", "", heading,"del valle", "", "La tarde caía.", "parte del río seguía helada.", "", second,"Fin."].join("\n")
+  const parts=detectChapters(original,"es",true)
+  assert.deepEqual(parts.map(s=>s.title),["Páginas iniciales",heading+" del valle",second])
+  assert.equal(parts[1].content,"La tarde caía.\nparte del río seguía helada.")
+  assert.equal(parts[2].content,"Fin.")
+  assert.ok(detectChapters(original,"es")[1].content.startsWith("del valle"))
+  const onlyParagraph = heading + "\nun párrafo breve\n\nCapítulo V\nFinal"
+  assert.equal(detectChapters(onlyParagraph,"es",true)[0].content,"un párrafo breve")
+  const first = "Capítulo primero. " + "En la vieja ciudad ".repeat(3).trim()
+  assert.equal(detectChapters(first+"\nInicio\nCapítulo II\nFin.","es",true).length,2)
+})

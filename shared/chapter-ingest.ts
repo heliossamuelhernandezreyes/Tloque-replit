@@ -1,52 +1,21 @@
 // ── DETECTAR Y DIVIDIR CAPÍTULOS ─────────────────────────
 export function detectChapters(
-  text: string, language = "es"
+  text: string, language = "es", printedLines = false
 ): { title: string; content: string }[] {
 
+  // A fixed-width edition can run up to 80 columns even after a short Roman
+  // number. Match the label separately from its subtitle so the number of
+  // digits never determines how much space the subtitle gets.
+  const western = /^(cap[ií]tulo|capitolo|chapter|chapitre|canto|chant|parte?|libro|book|act[oe]?|scene|escena|jornada|kapitel)\s+([\p{L}\p{N}]+)(?=$|[^\p{L}\p{N}])/iu
+  const numbered = /^(?:[ivxlcdm]{1,12}|\p{Nd}{1,6}(?:o|a|er|º|ª)?)$/iu
+  const prose = /^(?:de|del|en|con|of|to|in|que|para|por|a|la|el|y|the|and|from|is|un|una|es|está|esté|como|se|le|las|los|al|no|era|me|lo|su)$/iu
   const chapterPatterns = [
-    // Written numbers and unaccented headings also occur in older editions.
-    /^(?:cap[ií]tulo|capitolo|chapter|chapitre|canto|chant|parte?|libro|book|act[oe]?|scene|escena|jornada)\s+[\p{L}\p{N}]+[^\n]{0,60}$/iu,
-    // Español
-    /^(CAPÍTULO\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(Capítulo\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(CANTO\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(Canto\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(PARTE\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(Parte\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(LIBRO\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(Libro\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(ACTO\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(Acto\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(ESCENA\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(Escena\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(JORNADA\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    // Inglés
-    /^(CHAPTER\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(Chapter\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(BOOK\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(Book\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(PART\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(Part\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(ACT\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(SCENE\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    // Francés
-    /^(CHAPITRE\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(Chapitre\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(CHANT\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(ACTE\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    // Alemán
-    /^(KAPITEL\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(Kapitel\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    // Italiano / Portugués
-    /^(CAPITOLO\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
-    /^(Capitolo\s+[IVXLCDM\d]+[^\n]{0,60})$/m,
     // Ruso, árabe, neerlandés, polaco, finés, sueco, latín y griego
     /^(ГЛАВА\s+[\p{L}\p{N}]+[^\n]{0,60})$/imu,
     /^(الفصل\s+[\p{L}\p{N}]+[^\n]{0,60})$/imu,
     /^(HOOFDSTUK\s+[\p{L}\p{N}]+[^\n]{0,60})$/imu,
     /^(ROZDZIAŁ\s+[\p{L}\p{N}]+[^\n]{0,60})$/imu,
     /^(LUKU\s+[\p{L}\p{N}]+[^\n]{0,60})$/imu,
-    /^(KAPITEL\s+[\p{L}\p{N}]+[^\n]{0,60})$/imu,
     /^(CAPUT\s+[\p{L}\p{N}]+[^\n]{0,60})$/imu,
     /^(ΚΕΦΑΛΑΙΟ\s+[\p{L}\p{N}]+[^\n]{0,60})$/imu,
     // Japonés y chino: 第1章, 第一章, 第1节
@@ -63,10 +32,15 @@ export function detectChapters(
   // Leave capacity for opening pages and oversized sections in the editor's 500-slot schema.
   for (let index = 0; index < lines.length && starts.length < 960; index++) {
     const title = lines[index].trim()
-    if (!title || title.length > 80) continue
-    // Avoid splitting ordinary sentences such as "Parte de la casa..."
-    if (/^(?:parte|libro|cap[ií]tulo|canto|book|part|chapter)\s+(?:de|del|en|con|of|to|in|que|para|por|a|la|el|y|the)\b/iu.test(title)) continue
-    const matches = chapterPatterns.some(pattern => pattern.test(title))
+    if (!title || title.length > 200) continue
+    const label = western.exec(title)
+    if (label && !numbered.test(label[2])) {
+      // Written ordinals are valid. A line of running prose beginning with
+      // "libro" or "parte" in the middle of a paragraph is not a heading.
+      if (prose.test(label[2]) || (/^\p{Ll}/u.test(title) && index > 0 && lines[index-1].trim())) continue
+      if (title.length > 80 && !/^[A-ZÁÉÍÓÚÑ]+$/u.test(label[1]) && !/^[.:–—-]/u.test(title.slice(label[0].length))) continue
+    }
+    const matches = !!label || (title.length <= 80 && chapterPatterns.some(pattern => pattern.test(title)))
     // Isolated numerals can also be dialogue or table entries. Require space.
     const bareNumber = /^[IVXLCDM\d]+\.?$/.test(title)
     if (matches && (!bareNumber || (index === 0 || !lines[index - 1].trim())
@@ -113,13 +87,38 @@ export function detectChapters(
   if (prefix) chapters.push({ title: opening, content: prefix })
   for (let i = 0; i < starts.length; i++) {
     const { index, title } = starts[i]
-    const content = lines.slice(index + 1, starts[i + 1]?.index ?? lines.length).join("\n").trim()
+    const end = starts[i + 1]?.index ?? lines.length
+    let start = index + 1
+    let displayTitle = title
+    // Join short continuations in hard-wrapped print transcriptions only.
+    // Require a break before the body, leave ambiguous lines in the body,
+    // and never consume the sole paragraph or a following chapter.
+    if (printedLines && title.length >= 60 && title.length <= 80 &&
+      /^(?:cap[ií]tulo|chapter|chapitre|capitolo)\s+[\p{L}\p{N}]+[.:\-—–]\s+\S/iu.test(title) &&
+      !/[.!?…:»”]$/u.test(title)) {
+      const continuation: string[] = []
+      let pos = start
+      while (pos < end && continuation.length < 2 && lines[pos].trim()) {
+        const line = lines[pos].trim()
+        if (line.length > 80 || !/^\p{Ll}/u.test(line) || western.test(line)) break
+        continuation.push(line)
+        pos++
+        if (line.length < 60) break
+      }
+      const combined = [title, ...continuation].join(" ")
+      if (continuation.length && combined.length <= 200 && pos < end && !lines[pos].trim()) {
+        let next = pos + 1
+        while (next < end && !lines[next].trim()) next++
+        if (next < end) { displayTitle = combined; start = pos }
+      }
+    }
+    const content = lines.slice(start, end).join("\n").trim()
     // An empty heading is retained with the following section, not discarded.
     if (!content) {
       const next = starts[i + 1]
       if (next) next.title = title + " · " + next.title
       else chapters.push({ title, content: title })
-    } else chapters.push({ title, content })
+    } else chapters.push({ title: displayTitle, content })
   }
   return chapters.length ? chapters : [{ title: fullText, content: text }]
 }

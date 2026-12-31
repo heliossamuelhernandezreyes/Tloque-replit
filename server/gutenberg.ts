@@ -401,7 +401,7 @@ export async function processGutenbergBook(book: GutenbergBook, _userLang = "es"
     const cleanText = cleanGutenbergText(rawText)
     if (!cleanText) throw new GutenbergSourceError("El archivo de Gutenberg no contiene texto legible.")
     const bookLang = book.languages[0] || "und"
-    const detected = detectChapters(cleanText, bookLang)
+    const detected = detectChapters(cleanText, bookLang, true)
     const chapters = fitGutenbergChapters(detected)
     const wordCount = countGutenbergWords(cleanText)
     return {
