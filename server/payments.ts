@@ -1,4 +1,4 @@
-import { DEFAULT_PRICES } from "@shared/pricing"
+import { editionPrice, SUPPORT_BPS, DIRECT_SUPPORT_BPS } from "@shared/pricing"
 // Pagos de tokens — Stripe Checkout SIN SDK (API REST directa).
 // El modo beta gratuito exige una decisión explícita en producción. La ausencia
 // accidental de Stripe nunca debe convertirse en moneda o tokens gratis.
@@ -9,15 +9,15 @@ import { splitCents, TINTA_UNIT_CENTS } from "@shared/commerce"
 
 // ── Precios y economía de Tinta 🪙 ───────────────────────────
 // One internal accounting unit = 20 visible Tintas. Historical ledger rows stay intact.
-// New packages contain paid credits only; volume changes their unit price.
+// New packages contain paid credits only; the unit price stays constant across packs.
 export const TINTA_CENTS = TINTA_UNIT_CENTS
 export { TINTA_PACKS } from "@shared/pricing"
 
-function configuredPrice(name: string, fallback: number) {
+function configuredPrice(name: string, fallback: number, minimum = 2000) {
   const raw = process.env[name]
   if (raw === undefined || raw === "") return fallback
   const cents = Number(raw)
-  if (!Number.isSafeInteger(cents) || cents < 2000 || cents > 1_000_000) throw new Error(`Precio inválido: ${name}`)
+  if (!Number.isSafeInteger(cents) || cents < minimum || cents > 1_000_000) throw new Error(`Precio inválido: ${name}`)
   return cents
 }
 
@@ -33,21 +33,22 @@ export function isStory(book: any): boolean {
 // Precio de un token para una obra concreta, en centavos y en Tinta
 export function priceFor(kind: "support" | "sale", book: any) {
   const story = isStory(book)
-  const tinta = kind === "sale" ? 12 : (story ? 5 : 10)
-  const cents = kind === "sale" ? configuredPrice("COMMERCIAL_LICENSE_MXN_CENTS", DEFAULT_PRICES.sale.cents)
-    : configuredPrice(story ? "PATRONAGE_STORY_MXN_CENTS" : "PATRONAGE_BOOK_MXN_CENTS", story ? 2000 : DEFAULT_PRICES.support.cents)
-  return { tinta, cents, currency: "mxn" as const, isStory: story }
+  const price = editionPrice(kind, story)
+  const cents = kind === "sale" ? configuredPrice("COMMERCIAL_LICENSE_MXN_CENTS", price.cents)
+    : configuredPrice(story ? "PATRONAGE_STORY_MXN_CENTS" : "PATRONAGE_BOOK_MXN_CENTS", price.cents, story ? 1000 : 2000)
+  return { ...price, cents }
 }
 
 // Compatibilidad: precios máximos (libro) para vistas sin obra concreta
 export { DEFAULT_PRICES as PRICES } from "@shared/pricing"
 
-export const AUTHOR_SHARE_BOOK  = 0.90         // libros: 90% al autor
-export const AUTHOR_SHARE_STORY = 0.50         // cuentos: 50/50
+export const AUTHOR_SHARE_BOOK  = SUPPORT_BPS.book / 10_000         // libros: 90% al autor
+export const AUTHOR_SHARE_STORY = SUPPORT_BPS.story / 10_000         // cuentos: 50/50
 
 export function authorShareFor(kind: "support" | "sale", book: any, payWith: "money" | "tinta") {
   if (kind === "sale") return 0.75 // legacy-funded fractions only; new funds/card use fixedAuthorCents
-  return payWith === "money" ? (isStory(book) ? 0.30 : 0.50) : (isStory(book) ? AUTHOR_SHARE_STORY : AUTHOR_SHARE_BOOK)
+  if (payWith === "money") return (isStory(book) ? DIRECT_SUPPORT_BPS.story : DIRECT_SUPPORT_BPS.book) / 10_000
+  return isStory(book) ? AUTHOR_SHARE_STORY : AUTHOR_SHARE_BOOK
 }
 
 export function splitEarnings(grossCents: number, authorShare = AUTHOR_SHARE_BOOK) {

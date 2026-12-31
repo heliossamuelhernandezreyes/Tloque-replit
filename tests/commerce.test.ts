@@ -20,8 +20,8 @@ test("55 Tintas por $99 no producen $110 de ingreso: se agota el efectivo antes 
 test("tarjeta, Tinta parcialmente respaldada y beta conservan sus bases y porcentajes", () => {
   assert.deepEqual(splitCents(1001,9000), { authorCents: 901, platformCents: 100 })
   assert.deepEqual(splitCents(1001,5000), { authorCents: 501, platformCents: 500 })
-  const card = economicQuote({ ...input, provider: "stripe", availableBackingCents: 0 })
-  assert.equal(card.chargedCents, 2000); assert.equal(card.authorCents, 1800)
+  const card = economicQuote({ ...input, provider: "stripe", authorShareBps: 5000, availableBackingCents: 0 })
+  assert.equal(card.chargedCents, 2000); assert.equal(card.authorCents, 1000)
   const partial = economicQuote({ ...input, availableBackingCents: 730 })
   assert.equal(partial.chargedCents, 0); assert.equal(partial.authorCents, 657); assert.equal(partial.platformCents, 73)
   const beta = economicQuote({ ...input, provider: "beta" })
@@ -43,6 +43,6 @@ test("la espera y mínimo de una compra aceptada no cambian con la configuració
 })
 test("el acuerdo identifica edición, reparto, costo de promociones y condiciones efectivas", () => {
   const text = commercialText({ operator:{name:"Operador simulado",address:"Domicilio de prueba",privacyEmail:"test@fixture.mx",phone:"8180000000"},
-    bookId:1,title:"Edición de prueba",author:"Autor",workHash:input.workHash,authorShareBps:9000,supportUnits:10,holdDays:37,minimumCents:15000 })
-  for (const fragment of ["90% de la base editorial", "regalía fija de $18.00 MXN", "$30.00 MXN con tarjeta", "tres ejemplares físicos", "No exige adquirir mecenazgo", "sin bonos promocionales", "37 días", "$150.00 MXN", "no calcula ni practica retenciones", "No se ceden derechos morales", input.workHash]) assert.ok(text.includes(fragment),fragment)
+    bookId:1,title:"Edición de prueba",author:"Autor",workHash:input.workHash,authorShareBps:9000,directAuthorShareBps:5000,supportUnits:10,holdDays:37,minimumCents:15000 })
+  for (const fragment of ["90% de la base editorial", "50% del precio directo ($10.00 MXN)", "regalía fija de $18.00 MXN", "Licencia comercial independiente: 200 Tintas o $20.00 MXN con tarjeta", "una sola impresión", "tres ejemplares físicos", "No exige adquirir mecenazgo", "sin bonos promocionales", "37 días", "$150.00 MXN", "no calcula ni practica retenciones", "No se ceden derechos morales", input.workHash]) assert.ok(text.includes(fragment),fragment)
 })

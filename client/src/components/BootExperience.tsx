@@ -1,3 +1,4 @@
+import { BOOT_EXIT_MS } from "@shared/experience-shell"
 import { motion } from "framer-motion"
 import { useSettings } from "@/context/SettingsContext"
 
@@ -28,7 +29,7 @@ export default function BootExperience({
         opacity: phase === "ready" ? 0 : 1,
         scale: phase === "ready" ? 1.015 : 1,
       }}
-      transition={{ duration: phase === "ready" ? 0.48 : 0.28, ease: "easeOut" }}
+      transition={{ duration: phase === "ready" ? BOOT_EXIT_MS / 1000 : 0.16, ease: "easeOut" }}
       className={`tloque-boot ${phase === "ready" ? "is-ready" : ""}`}
       role="status"
       aria-live="polite"

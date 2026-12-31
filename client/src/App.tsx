@@ -7,7 +7,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { GenreProvider } from "@/context/GenreContext"
 import { SettingsProvider } from "@/context/SettingsContext"
 import { useSettings } from "@/context/SettingsContext"
-import { MotionConfig } from "framer-motion"
+import { MotionConfig, useReducedMotion } from "framer-motion"
 import BootExperience, { type BootPhase } from "@/components/BootExperience"
 import ExperienceShell from "@/components/ExperienceShell"
 import Onboarding  from "@/components/Onboarding"
@@ -20,10 +20,14 @@ import OfflineLibrary from "@/components/OfflineLibrary"
 import WalletReturnNotice from "@/components/WalletReturnNotice"
 
 const NotFound = lazy(() => import("@/pages/not-found"))
-const Home = lazy(() => import("@/pages/home"))
-const Library = lazy(() => import("@/pages/library"))
-const Reader = lazy(() => import("@/pages/reader"))
-const BookPage = lazy(() => import("@/pages/book"))
+const loadHome = () => import("@/pages/home")
+const Home = lazy(loadHome)
+const loadLibrary = () => import("@/pages/library")
+const Library = lazy(loadLibrary)
+const loadReader = () => import("@/pages/reader")
+const Reader = lazy(loadReader)
+const loadBookPage = () => import("@/pages/book")
+const BookPage = lazy(loadBookPage)
 const Editor = lazy(() => import("@/pages/editor"))
 const EditorDirection = lazy(() => import("@/pages/editor-direction"))
 const AuthorPage = lazy(() => import("@/pages/author"))
@@ -52,9 +56,8 @@ import { CardViewerProvider } from "@/components/CardViewer"
 import { MusicProvider } from "@/audio/MusicProvider"
 import { VisualEngineProvider } from "@/visual/VisualEngine"
 import {
-  BOOT_EXIT_MS,
   SLOW_BOOT_MS,
-  minimumBootDuration,
+  bootDelays,
 } from "@shared/experience-shell"
 
 const BOOT_SESSION_KEY = "tloque_boot_seen_v1"
@@ -175,6 +178,8 @@ function MotionPreferences({ children }: { children: ReactNode }) {
 
 function AppContent() {
   const { isLoading, isLoggedIn, authError, retryAuth } = useAuth()
+  const { settings } = useSettings()
+  const systemReduced = useReducedMotion()
   const [hasBootedThisSession] = useState(
     () => hasSessionValue(BOOT_SESSION_KEY) || hasSessionValue(LEGACY_SPLASH_KEY),
   )
@@ -183,6 +188,15 @@ function AppContent() {
   const legalPath = window.location.pathname === "/privacy"
     ? "privacy"
     : window.location.pathname === "/terms" ? "terms" : null
+
+  useEffect(() => {
+    // Overlap the requested route's code with authentication. No account data
+    // is fetched here and no page is mounted before the session is verified.
+    const path = window.location.pathname
+    const preload = path.startsWith("/read/") ? loadReader : path.startsWith("/book/") ? loadBookPage
+      : path === "/library" ? loadLibrary : path === "/" && accountContext.marker() ? loadHome : null
+    if (preload) void preload().catch(() => { /* Router handles a failed import. */ })
+  }, [])
 
   useEffect(() => {
     if (bootComplete) return
@@ -195,13 +209,15 @@ function AppContent() {
       slowTimer = setTimeout(() => setBootPhase("slow"), SLOW_BOOT_MS)
     } else {
       const elapsed = typeof performance === "undefined" ? 0 : performance.now()
-      const wait = Math.max(0, minimumBootDuration(hasBootedThisSession) - elapsed)
-      readyTimer = setTimeout(() => {
+      const { wait, exit } = bootDelays(elapsed, hasBootedThisSession, !!systemReduced || settings.reduceMotion, window.location.pathname)
+      const finish = () => {
+        rememberBoot()
+        setBootComplete(true)
+      }
+      if (!wait || authError) finish()
+      else readyTimer = setTimeout(() => {
         setBootPhase("ready")
-        exitTimer = setTimeout(() => {
-          rememberBoot()
-          setBootComplete(true)
-        }, BOOT_EXIT_MS)
+        exitTimer = setTimeout(finish, exit)
       }, wait)
     }
 
@@ -210,7 +226,7 @@ function AppContent() {
       if (readyTimer) clearTimeout(readyTimer)
       if (exitTimer) clearTimeout(exitTimer)
     }
-  }, [bootComplete, hasBootedThisSession, isLoading])
+  }, [authError, bootComplete, hasBootedThisSession, isLoading, systemReduced, settings.reduceMotion])
 
   // Al abrir la app logueado: juntar racha y progreso con la nube (una vez)
   useEffect(() => {

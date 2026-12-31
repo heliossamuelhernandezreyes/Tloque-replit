@@ -42,7 +42,11 @@ async function setup({ mobile = false, admin = true, adminMode = true } = {}) {
     if (!url.pathname.startsWith("/api/")) return route.continue()
     let data = {}
     if (url.pathname === "/api/auth/me") data = { id: 99, email: "fixture@example.test", name: "Gutenberg QA", avatar: "", isAdmin: admin, capabilities: admin ? { manageCatalog: true, manageFrames: true, manageAudioCatalog: true, manageFinance: true, manageAdmins: true, runDiagnostics: true } : {}, persona: admin ? "admin" : "reader" }
-    else if (url.pathname === "/api/books") data = []
+    else if (url.pathname === "/api/books" || url.pathname === "/api/books/mine") data = []
+    else if (url.pathname === "/api/admin/books/all") {
+      data = url.searchParams.get("status") === "gutenberg-drafts" && admin && imports.length
+        ? [{id:50, status:"draft", gutenbergId:2000, author:classicName, title:imports[0].overrideTitle}] : []
+    }
     else if (url.pathname === "/api/gutenberg/catalog") {
       requests.push(Object.fromEntries(url.searchParams))
       if (failNext) { failNext = false; return route.fulfill({ status: 503, json: { message: "Gutenberg unavailable" } }) }
@@ -111,6 +115,13 @@ try {
   await page.waitForTimeout(400)
   assert.match(await page.getByRole("button", { name: titles[2000], exact: true }).innerText(), /English/i)
   const search = page.getByPlaceholder("Título, autor, número o enlace de Gutenberg")
+  await search.fill("cervant quijtoe")
+  await page.getByTestId("gb-flex").click()
+  await page.getByRole("button", { name: titles[2000], exact:true }).waitFor()
+  assert.equal(requests.at(-1).mode,"flexible")
+  assert.equal(requests.at(-1).lang,"en")
+  await page.getByTestId("gb-flex").click()
+  await page.getByRole("button",{ name: titles[2000], exact:true }).waitFor()
   await search.fill("vacío"); await search.press("Enter")
   await page.getByText("No hay ediciones con estos filtros.", { exact: true }).waitFor()
   await page.getByRole("button", { name: "Buscar en todos los idiomas", exact: true }).click()
@@ -130,6 +141,11 @@ try {
   await page.getByRole("button", { name: titles[2000], exact: true }).click()
   await page.getByTestId("gutenberg-sample").waitFor()
   assert.match(await page.getByTestId("gutenberg-sample").innerText(), /dedicatoria/)
+  await page.getByTestId("gb-pin").click()
+  assert.equal(await page.getByTestId("gb-pin").getAttribute("aria-pressed"), "true")
+  await page.getByTestId("gb-chapter-search").fill("3")
+  await page.getByRole("button",{name:/^3\. /}).click()
+  assert.match(await page.getByTestId("gutenberg-sample").innerText(), /Sancho/)
   await page.getByLabel("capítulos", { exact: true }).selectOption("2")
   assert.match(await page.getByTestId("gutenberg-sample").innerText(), /Sancho/)
   console.log("Gutenberg QA: chapter preview and editorial import")
@@ -147,7 +163,17 @@ try {
   const author = page.getByPlaceholder("Tu nombre", { exact: true })
   await author.waitFor()
   assert.equal(await author.inputValue(), "Miguel de Cervantes Saavedra")
-  assert.equal(await author.getAttribute("readonly"), null, "server draft keeps its original author and editorial identity")
+  assert.equal(await author.isEditable(), false, "imported Gutenberg credit must stay read-only in the editor")
+  console.log("Gutenberg QA: return to a curated draft from the administrator catalogue")
+  await page.goto("http://127.0.0.1:4183/library?tab=catalog")
+  await page.getByTestId("gb-edit-50").waitFor()
+  await page.getByText("Todavía no hay clásicos publicados.", { exact: true }).waitFor()
+  assert.equal(await page.getByText("No hay clásicos importados aún.", { exact: true }).count(), 0)
+  assert.match(await page.getByTestId("gb-edit-50").innerText(), /Quijote · edición revisada/)
+  assert.match(await page.getByTestId("gb-edit-50").innerText(), /#2000/)
+  await page.getByTestId("gb-edit-50").click()
+  await page.waitForURL("**/editor?id=50&source=server&status=draft")
+  await page.getByTestId("editor-preview").waitFor()
   await page.setViewportSize({ width: 1440, height: 1000 })
   await open(page)
   await page.getByRole("button", { name: titles[2000], exact: true }).click()

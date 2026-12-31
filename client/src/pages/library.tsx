@@ -1,3 +1,4 @@
+import GutenbergDrafts from "@/components/GutenbergDrafts"
 import { authorPath } from "@shared/author-path"
 import QueryNotice from "@/components/QueryNotice"
 import { accountStorage as localStorage, accountFetch as fetch } from "@/lib/account-context"
@@ -56,6 +57,23 @@ export default function Library() {
   const [activeTab,     setActiveTab]     = useState<"published"|"drafts"|"saved"|"cards"|"catalog">("published")
   const [deleteConfirm, setDeleteConfirm] = useState<{id:any, store:string, server?: "author" | "admin"} | null>(null)
   const [showImport,    setShowImport]    = useState(false)
+  // Pulse links work both on entry and when the library is already mounted.
+  useEffect(() => {
+    const params = new URLSearchParams(search)
+    const tab = params.get("tab")
+    if (tab === "drafts" || tab === "saved" || tab === "published") setActiveTab(tab)
+    if (tab === "catalog" && isAdminActive) setActiveTab("catalog")
+    if (params.get("explore") === "gutenberg") setShowImport(true)
+  }, [search, isAdminActive])
+
+  // Closing a panel entered from Pulse must allow the very same link to open it again.
+  // When opening a book, the destination may have changed before this callback.
+  const closeExplorer = () => {
+    setShowImport(false)
+    if (window.location.pathname === "/library" && new URLSearchParams(window.location.search).get("explore") === "gutenberg") {
+      setLocation("/library?tab=" + activeTab, { replace: true })
+    }
+  }
   const [deletingServer, setDeletingServer] = useState(false)
   const [reviewBooks,   setReviewBooks]   = useState<any[]>([])
 
@@ -342,7 +360,7 @@ export default function Library() {
           {tabs.map(tab => (
             <button
               key={tab.key}
-              onClick={() => setActiveTab(tab.key)}
+              onClick={() => { setActiveTab(tab.key); setLocation("/library?tab=" + tab.key, {replace: true}) }}
               aria-pressed={activeTab === tab.key}
               className="relative flex min-h-11 items-center gap-1.5 px-3 sm:px-4 py-2.5 text-xs sm:text-sm transition-colors whitespace-nowrap shrink-0"
               style={{ color: activeTab === tab.key ? "white" : "#a1a1aa" }}
@@ -392,7 +410,7 @@ export default function Library() {
                 visibleDrafts.length === 0
                   ? <Empty msg={t("noDrafts")} btn={t("startDraft")} onClick={() => setLocation("/editor")} />
                   : <BookGrid books={visibleDrafts} isDraft
-                      onRead={id   => setLocation(`/book/${id}`)}
+                      onRead={id   => setLocation(`/editor?id=${id}&status=draft`)}
                       onEdit={id   => setLocation(`/editor?id=${id}&status=draft`)}
                       onDelete={id => setDeleteConfirm({ id, store: STORAGE_DRAFTS, server: visibleDrafts.find(book => String(book.id) === String(id))?._serverCanonical ? "author" : undefined })}
                       showEdit showDelete />
@@ -411,6 +429,7 @@ export default function Library() {
                 <div className="space-y-6">
                   <QueryNotice loading={booksLoading} error={booksError} cached={usingCachedBooks} onRetry={() => { void refetchBooks() }} />
 
+                  <GutenbergDrafts go={setLocation}/>
                   {/* ── EN REVISIÓN — libros ocultos del catálogo público ── */}
                   {reviewBooks.length > 0 && (
                     <div className="space-y-3">
@@ -430,7 +449,7 @@ export default function Library() {
 
                   {/* ── CATÁLOGO DE CLÁSICOS ── */}
                   {serverClassics.length === 0 && reviewBooks.length === 0 ? (
-                    !booksLoading && !booksError && !usingCachedBooks && <Empty
+                    !booksLoading && !booksError && !usingCachedBooks && !hasNextPage && <Empty
                       msg={t("noCatalog")} btn={t("importClassic2")} onClick={() => setShowImport(true)}
                     />
                   ) : (
@@ -530,7 +549,7 @@ export default function Library() {
       </AnimatePresence>
     </Layout>
 
-    <ImportPanel open={showImport} onClose={() => setShowImport(false)} />
+    <ImportPanel open={showImport} onClose={closeExplorer} initialQuery={new URLSearchParams(search).get("edition") || ""} />
     </>
   )
 }
@@ -593,7 +612,7 @@ function BookItem({ book, onEdit, onDelete, onRead, showEdit, showDelete, isDraf
         onContextMenu={e => { e.preventDefault(); setShowMenu(true) }}
         style={{ cursor: "pointer", WebkitUserSelect: "none", userSelect: "none" }}
       >
-        <BookCard {...book} />
+        <BookCard {...book} href={isDraft ? `/editor?id=${book.id}&status=draft` : undefined} showAuthor={!isDraft} />
       </div>
 
       {/* Badge borrador */}

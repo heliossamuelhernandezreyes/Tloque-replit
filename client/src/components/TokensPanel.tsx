@@ -11,6 +11,23 @@ import type { LegalDocument } from "@shared/legal"
 import type { PdfCopy, PrintBook } from "@/print/model"
 import { money, type EconomicQuote } from "@shared/commerce"
 
+type ExampleShare = { authorCents: number; platformCents: number }
+type ExampleSplit = { card: ExampleShare; tinta: ExampleShare }
+
+function SplitExample({ split }: { split: ExampleSplit }) {
+  return <div className="rounded-xl border border-white/15 bg-white/[0.04] p-3">
+    <table className="w-full text-left text-xs leading-6 tabular-nums text-white/85">
+      <caption className="pb-2 text-left font-semibold text-white">Reparto previsto en MXN</caption>
+      <thead className="text-white/65"><tr><th scope="col">Medio</th><th scope="col" className="text-right">Autor</th><th scope="col" className="text-right">Tloque</th></tr></thead>
+      <tbody>{([["Tarjeta", split.card], ["Tinta nueva", split.tinta]] as const).map(([label, values]) =>
+        <tr className="border-t border-white/10" key={label}><th scope="row" className="font-normal">{label}</th>
+          <td className="text-right font-semibold">${(values.authorCents / 100).toFixed(2)}</td>
+          <td className="text-right">${(values.platformCents / 100).toFixed(2)}</td></tr>)}</tbody>
+    </table>
+    <p className="mt-2 leading-5 text-white/70">Ejemplo antes de comisiones. En esta prueba solo puedes usar Tinta ficticia. Los cobros y las regalías reales están desactivados.</p>
+  </div>
+}
+
 interface Copy {
   id: number; folio: string; canPrint: boolean
   digitalClaimed: boolean
@@ -45,7 +62,7 @@ export default function TokensPanel({ bookId, accentColor, accentGlow, isDownloa
   }
   const moneyQuote = useQuery({ queryKey: ["/api/tokens/quote", bookId, payMenu, "money"], enabled: !!payMenu, queryFn: () => loadQuote("money"), staleTime: 0 })
   const tintaQuote = useQuery({ queryKey: ["/api/tokens/quote", bookId, payMenu, "tinta"], enabled: !!payMenu, queryFn: () => loadQuote("tinta"), staleTime: 0 })
-  const quoteKey = `${moneyQuote.data?.hash || ""}:${tintaQuote.data?.hash || ""}`
+  const quoteKey = `${bookId}:${payMenu}:${moneyQuote.data?.hash || ""}:${tintaQuote.data?.hash || ""}`
   const legal = useQuery<{ hash: string; documents: LegalDocument[] }>({
     queryKey: ["/api/legal/documents"], staleTime: 0,
     queryFn: async () => { const response = await fetch("/api/legal/documents", { cache: "no-store" }); if (!response.ok) throw new Error("No se pudieron cargar las condiciones"); return response.json() },
@@ -61,7 +78,7 @@ export default function TokensPanel({ bookId, accentColor, accentGlow, isDownloa
   })
 
   // Configuración de pagos: si Stripe está activo, mostrar precios reales
-  const { data: payCfg, isError: payError, refetch: retryPay } = useQuery<{ enabled: boolean; beta?: boolean; offers?: { support: string | null; sale: string | null }; prices: Record<string, { cents: number; currency: string; tinta: number }> }>({
+  const { data: payCfg, isError: payError, refetch: retryPay } = useQuery<{ enabled: boolean; beta?: boolean; sandbox?: boolean; examples?: Record<string, ExampleSplit>; offers?: { support: string | null; sale: string | null }; prices: Record<string, { cents: number; currency: string; tinta: number }> }>({
     queryKey: ["/api/payments/config", bookId],
     queryFn: async () => {
       const res = await fetch(`/api/payments/config?bookId=${bookId}`)
@@ -83,10 +100,11 @@ export default function TokensPanel({ bookId, accentColor, accentGlow, isDownloa
   const myTinta = wallet?.tinta ?? 0
   const conditionsAccepted = !!legal.data && acceptedHash === legal.data.hash && acceptedQuoteKey === quoteKey
   const payOn = !!payCfg?.enabled
+  const example = !payOn && payCfg?.sandbox && payMenu ? payCfg.examples?.[payMenu] : undefined
   const priceOf = (kind: "support" | "sale") => {
     const p = payCfg?.prices?.[kind]
     if (!p) return ""
-    const money = payOn ? `$${(p.cents / 100).toFixed(0)}` : ""
+    const money = `$${(p.cents / 100).toLocaleString("es-MX")} MXN`
     return ` · ${money}${money && p.tinta ? " · " : ""}${p.tinta ? `${displayTinta(p.tinta)} 💧` : ""}`
   }
   const tintaOf = (kind: "support" | "sale") => payCfg?.prices?.[kind]?.tinta ?? 10
@@ -110,6 +128,12 @@ export default function TokensPanel({ bookId, accentColor, accentGlow, isDownloa
         // Keep the key after network/server/429 errors: the first request may
         // already have succeeded. A completed checkout keeps it until confirmed.
         if ([400, 402, 409, 428].includes(res.status)) localStorage.removeItem(intent)
+        if (res.status === 402) {
+          setAcceptedQuoteKey("")
+          void queryClient.invalidateQueries({ queryKey: ["/api/wallet"] })
+          void tintaQuote.refetch()
+          throw new Error("El saldo ha cambiado. Revisa el importe y recarga Tinta si hace falta.")
+        }
         if (e.code === "LEGAL_DOCUMENT_CHANGED") { setAcceptedHash(""); void legal.refetch() }
         if (e.code === "ECONOMIC_QUOTE_CHANGED") { setAcceptedQuoteKey(""); void moneyQuote.refetch(); void tintaQuote.refetch() }
         throw new Error(e.message || "Error")
@@ -127,6 +151,11 @@ export default function TokensPanel({ bookId, accentColor, accentGlow, isDownloa
       queryClient.invalidateQueries({ queryKey: [`/api/tokens/mine`, bookId] })
       queryClient.invalidateQueries({ queryKey: ["/api/wallet"] })
       queryClient.invalidateQueries({ queryKey: ["/api/books", bookId] })
+      queryClient.invalidateQueries({ queryKey: ["/api/books/cards", bookId] })
+      queryClient.invalidateQueries({ queryKey: ["/api/cards/collection"] })
+      queryClient.invalidateQueries({ queryKey: ["/api/tokens/unlocked"] })
+      setAcceptedHash("")
+      setAcceptedQuoteKey("")
       setPayMenu(null)
       // Refrescar desbloqueados (el apoyo desbloquea la obra)
       fetch("/api/tokens/unlocked", { credentials: "include" })
@@ -158,22 +187,22 @@ export default function TokensPanel({ bookId, accentColor, accentGlow, isDownloa
     return (
       <div className="grid grid-cols-2 gap-1.5">
         <button
-          disabled={acquire.isPending || !conditionsAccepted || !moneyQuote.data?.canPay}
+          disabled={acquire.isPending || moneyQuote.isFetching || moneyQuote.isError || !conditionsAccepted || !moneyQuote.data?.canPay}
           onClick={() => acquire.mutate({ kind, payWith: "money" })}
           className="flex items-center justify-center gap-1.5 text-xs font-sans px-2 py-2.5 rounded-lg disabled:opacity-40"
           style={{ background: "rgba(255,255,255,0.05)", color: "rgba(255,255,255,0.8)", border: "1px solid rgba(255,255,255,0.12)" }}
         >
           <CreditCard className="w-3 h-3" />
-          {payOn ? `${t("payWithCard")} · $${((p?.cents ?? 0) / 100).toFixed(0)}` : t("tokenBeta").split("·")[0].trim()}
+          {payOn ? `${t("payWithCard")} · $${((p?.cents ?? 0) / 100).toFixed(0)}` : payCfg?.sandbox ? "Tarjeta inactiva" : t("tokenBeta").split("·")[0].trim()}
         </button>
         <button
-          disabled={!wallet || acquire.isPending || !enough || !conditionsAccepted || !tintaQuote.data?.canPay}
+          disabled={!wallet || acquire.isPending || (enough && (tintaQuote.isFetching || tintaQuote.isError || !conditionsAccepted || !tintaQuote.data?.canPay))}
           onClick={() => enough ? acquire.mutate({ kind, payWith: "tinta" }) : setShowWallet(true)}
           className="flex items-center justify-center gap-1.5 text-xs font-sans px-2 py-2.5 rounded-lg disabled:opacity-40"
           style={{ background: `${accentGlow}15`, color: accentColor, border: `1px solid ${accentColor}35` }}
         >
           <Droplets className="w-3 h-3" />
-          {enough ? `${t("payWithTinta")} · ${displayTinta(need)} 💧` : t("notEnoughTinta").replace("{n}", String(displayTinta(need - myTinta)))}
+          {enough ? `${t("payWithTinta")} · ${displayTinta(need)} 💧` : <>Recargar · {t("notEnoughTinta").replace("{n}", String(displayTinta(need - myTinta)))}</>}
         </button>
       </div>
     )
@@ -203,7 +232,7 @@ export default function TokensPanel({ bookId, accentColor, accentGlow, isDownloa
       <p className="text-xs text-white/65">La lectura es gratuita. Puedes apoyar al autor o adquirir una licencia para producir un ejemplar comercial.</p>
       {!payOn && (
         <p className="text-xs font-sans -mt-1" style={{ color: "rgba(255,255,255,0.65)" }}>
-          {payCfg?.beta ? t("tokenBeta") : "Las compras requieren habilitación comercial."}
+          {payCfg?.sandbox ? "Prueba de compra con saldo ficticio." : payCfg?.beta ? t("tokenBeta") : "Las compras requieren habilitación comercial."}
         </p>
       )}
       {premiumUnlocked && (
@@ -267,14 +296,16 @@ export default function TokensPanel({ bookId, accentColor, accentGlow, isDownloa
         )}
       </div>
       {payMenu && <div className="space-y-3 text-xs text-white/70">
-        <p>{payMenu === "support" ? "Mecenazgo voluntario: la lectura es gratuita. Conservas la edición digital y tres ejemplares físicos que puedes guardar o regalar gratuitamente, sin fabricar para venta ni crear canjes digitales adicionales." : "Un ejemplar físico nuevo y su primera distribución comercial. Un canje digital definitivo a la primera cuenta; una reventa no lo renueva."}</p>
+        {payCfg?.prices?.[payMenu]?.cents === 2000 && <p>Precio base de $20 MXN · Referencia de catálogo de US$1. {payOn ? "El cargo se realiza en pesos mexicanos y la conversión depende de tu medio de pago." : "Los pagos reales están desactivados."}</p>}
+        <p>{payMenu === "support" ? "Mecenazgo voluntario: la lectura es gratuita. Conservas la edición digital y tres ejemplares físicos que puedes guardar o regalar gratuitamente, sin fabricar para venta ni crear canjes digitales adicionales." : "Una licencia permite imprimir y vender un solo ejemplar con folio, código QR y clave de canje. El canje digital se vincula una vez a la primera cuenta. Repetir la descarga conserva el mismo folio."}</p>
         {legal.data?.documents.filter(document => document.id === "terms").map(document => <details key={document.id}><summary className="cursor-pointer underline">Condiciones · {document.version}</summary><p className="mt-2 whitespace-pre-line leading-6">{document.text}</p></details>)}
         {legal.isError && <button onClick={() => void legal.refetch()} className="underline">Reintentar carga de condiciones</button>}
-        <p>El mecenazgo con Tinta incluye las tarjetas de recompensa disponibles y autorizadas de esta obra. Con Tinta nueva pagada, la regalía usa la base editorial fija; el sobreprecio del paquete corresponde a Tloque. Los créditos históricos mantienen su cálculo y se identifican en el desglose.</p>
+        <p>{payMenu === "support" && "El mecenazgo con Tinta incluye las tarjetas de recompensa disponibles y autorizadas de esta obra. "}Cada 10 Tintas nuevas equivalen a $1 MXN. Los créditos anteriores conservan su respaldo original.</p>
+        {example && <SplitExample split={example} />}
         {([moneyQuote, tintaQuote] as const).map((query, index) => <div key={index}>
           {query.isPending && <p>Cargando desglose {index === 0 ? "con tarjeta" : "con Tinta"}…</p>}
           {query.isError && <button className="underline" onClick={() => void query.refetch()}>{query.error.message} · Reintentar desglose</button>}
-          {query.data && <p className="leading-6" data-testid={index === 0 ? "money-breakdown" : "tinta-breakdown"}>{index === 0 ? "Con tarjeta" : "Con Tinta"}: {query.data.economics.provider === "tinta" ? `${query.data.economics.units * (query.data.economics.displayScale ?? 1)} Tintas` : money(query.data.economics.chargedCents)}. Efectivo atribuido {money(query.data.economics.cashBasisCents)}; {query.data.economics.fixedAuthorCents === undefined ? <>base de regalía {money(query.data.economics.royaltyBaseCents ?? query.data.economics.cashBasisCents)}</> : <>regalía comercial de referencia {money(query.data.economics.fixedAuthorCents)}</>}; titular {money(query.data.economics.authorCents)}; Tloque {money(query.data.economics.platformCents)}. {query.data.economics.cashBasisCents === 0 ? "Esta operación no genera ingreso liquidable." : ""}</p>}
+          {query.data && !example && <p className="leading-6" data-testid={index === 0 ? "money-breakdown" : "tinta-breakdown"}>{index === 0 ? "Con tarjeta" : "Con Tinta"}: {query.data.economics.provider === "tinta" ? `${query.data.economics.units * (query.data.economics.displayScale ?? 1)} Tintas` : money(query.data.economics.chargedCents)}. Efectivo atribuido {money(query.data.economics.cashBasisCents)}; {query.data.economics.fixedAuthorCents === undefined ? <>base de regalía {money(query.data.economics.royaltyBaseCents ?? query.data.economics.cashBasisCents)}</> : <>regalía comercial de referencia {money(query.data.economics.fixedAuthorCents)}</>}; titular {money(query.data.economics.authorCents)}; Tloque {money(query.data.economics.platformCents)}. {query.data.economics.cashBasisCents === 0 ? "Esta operación no genera ingreso liquidable." : ""}</p>}
         </div>)}
         <label className="flex min-h-11 items-start gap-2"><input type="checkbox" checked={conditionsAccepted} disabled={!legal.data || moneyQuote.isPending || tintaQuote.isPending || (!moneyQuote.data && !tintaQuote.data)} onChange={event => { setAcceptedHash(event.target.checked ? legal.data!.hash : ""); setAcceptedQuoteKey(event.target.checked ? quoteKey : "") }} />Leí y acepto las condiciones y el desglose de esta compra.</label>
       </div>}

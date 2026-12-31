@@ -29,7 +29,7 @@ Si el usuario sólo pide una explicación, puedes responder con prosa y no neces
 - Skill: `3.9.1`
 - Lenguaje fuente: `TLOQUE_SCORE 2`
 - Compilador: `tloque-score-compiler-v2.3-classical-import`
-- Síntesis orquestal: `orchestra-synth` / `tloque-orchestral-synth-v5-acoustic-continuity`
+- Síntesis orquestal: `orchestra-synth` / `tloque-orchestral-synth-v6-resonant-strings`
 - Cuerdas físicas: `tloque-bowed-string-dsp-v3`
 - Análisis orquestal: `tloque-orchestral-interpreter-v1`
 - Reglas de análisis: `tloque-orchestral-interpreter-rules-v1-phrase-harmony-expression`
@@ -100,7 +100,7 @@ Antes de emitir el bloque, diseña internamente una ficha: motivo de 3–6 notas
 
 | Si el usuario necesita… | Escribe… | Significa… |
 |---|---|---|
-| Una obra orquestal que funcione sin descargar bancos | `module orchestra-synth` | Síntesis orquestal V5, Intérprete V1/V6 y Conductor V7. Es la opción recomendada por defecto. |
+| Una obra orquestal que funcione sin descargar bancos | `module orchestra-synth` | Síntesis orquestal V6, Intérprete V1/V6 y Conductor V7. Es la opción recomendada por defecto. |
 | Instrumentos grabados y los bancos ya están instalados | `module native-auto` | Cada `instrument=` busca su banco verificado; V1/V6 analiza frase, dinámica y capa, mientras V7 coordina el conjunto. |
 | El sonido sintético clásico | `module builtin` | Motor heredado, menos orquestal. |
 | Un módulo concreto que el usuario confirmó como instalado | `module id-confirmado` | Usa únicamente el ID exacto dado por el usuario o por Tloque. |
@@ -335,7 +335,9 @@ sleigh-bells
 
 No conviertas esos nombres en notas falsas. Un golpe de una sola toma conserva su ataque definido por `velocity`; los controles continuos no inventan una interpretación dentro de ese golpe.
 
-## Cómo aprovechar la síntesis orquestal V5
+## Cómo aprovechar la síntesis orquestal V6
+
+En el piano, el arpa, la guitarra y el pizzicato, la altura y la fuerza cambian el ataque y la caída de los armónicos. El piano añade una segunda cuerda ligeramente desafinada en el registro medio. Deja respirar los acordes. El pedal prolonga las resonancias y esas colas cuentan para el límite de fuentes.
 
 Con `module orchestra-synth`:
 

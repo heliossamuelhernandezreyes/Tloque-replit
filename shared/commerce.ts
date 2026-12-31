@@ -1,10 +1,10 @@
 import { displayTinta, planTintaDebit, proportionalCents, type TintaFunding } from "./tinta.ts"
 
 /** The economic policy is shared by quotes, receipts and the author agreement. */
-export const COMMERCE_VERSION = "2026-11-09.1"
+export const COMMERCE_VERSION = "2026-12-30.2"
 export const COMMERCIAL_AUTHOR_CENTS = 1800
 export const CARD_AUTHOR_SHARE_BPS = 5000
-const FROZEN_SETTLEMENT_VERSIONS = ["2026-11-01.1", "2026-11-03.1", "2026-11-03.2", "2026-11-09.1"]
+const FROZEN_SETTLEMENT_VERSIONS = ["2026-11-01.1", "2026-11-03.1", "2026-11-03.2", "2026-11-09.1", "2026-12-30.1", COMMERCE_VERSION]
 export const TINTA_UNIT_CENTS = 200
 export const TINTA_ALLOCATION = "paid-proportional-legacy-cash-first-v2" as const
 
@@ -56,6 +56,17 @@ export function economicQuote(input: Omit<EconomicQuote, "version" | "allocation
     ...(funding ? { tintaFunding: funding } : {}) }
 }
 
+// An earlier paid pack can carry more MXN per unit than a new purchase.
+// The order records enough backing for reconciliation. Only the accepted
+// Tinta units are debited. The price and the zero card charge stay in the receipt.
+export function tintaOrderCents(priceCents: number, quote: Pick<EconomicQuote, "cashBasisCents" | "tintaFunding">) {
+  const f=quote.tintaFunding
+  if (!f || !Number.isSafeInteger(priceCents) || priceCents < 0 ||
+      !Number.isSafeInteger(quote.cashBasisCents) || quote.cashBasisCents < 0 ||
+      f.paidCents + f.legacyCents !== quote.cashBasisCents) throw new Error("Respaldo de Tinta inconsistente")
+  return Math.max(priceCents, quote.cashBasisCents)
+}
+
 export function money(cents: number) { return `$${(cents / 100).toFixed(2)} MXN` }
 
 export function settlementWindow(createdAt: Date | string, economics: Partial<EconomicQuote> | null | undefined, fallback: { holdDays: number; minimumCents: number }) {
@@ -70,7 +81,7 @@ export function settlementWindow(createdAt: Date | string, economics: Partial<Ec
 export function commercialText(input: {
   operator: { name: string; address: string; privacyEmail: string; phone: string }
   bookId: number; title: string; author: string; workHash: string; authorShareBps: number
-  supportUnits: number; supportMoneyCents?: number; directAuthorShareBps?: number; saleUnits?: number; saleMoneyCents?: number; saleAuthorShareBps?: number; saleAuthorFixedCents?: number; cardAuthorShareBps?: number; holdDays: number; minimumCents: number
+  supportUnits: number; supportMoneyCents?: number; directAuthorShareBps: number; saleUnits?: number; saleMoneyCents?: number; saleAuthorShareBps?: number; saleAuthorFixedCents?: number; cardAuthorShareBps?: number; holdDays: number; minimumCents: number
 }) {
   const i = input, share = i.authorShareBps / 100
   return `Acuerdo comercial de edición · ${COMMERCE_VERSION}
@@ -83,15 +94,15 @@ La lectura pública es gratuita. El mecenazgo es voluntario y entrega recompensa
 
 Mecenazgo (Token 1): copia digital permanente de esta edición sin suscripción, descarga autorizada y tres ejemplares físicos en total. Pueden conservarse o regalarse gratuitamente a compañeros cuando el titular haya marcado el permiso separado de regalos. No permite fabricar para vender, regalar el archivo ni crear otros canjes digitales. Cada folio corresponde a un solo ejemplar; un regalo no repone el folio. Al apoyar con Tinta se incluyen las tarjetas de recompensa configuradas y autorizadas por el titular que estén disponibles en la obra, sin prometer una cantidad fija. Este beneficio no se incluye en el nuevo pago directo; las tarjetas ya adquiridas se conservan. No se reducen los derechos de compras anteriores. Precio: ${displayTinta(i.supportUnits)} Tintas o ${money(i.supportMoneyCents ?? i.supportUnits * TINTA_UNIT_CENTS)} con tarjeta.
 
-Licencia comercial independiente: ${displayTinta(i.saleUnits ?? 12)} Tintas o ${money(i.saleMoneyCents ?? 3000)} con tarjeta. No exige adquirir mecenazgo. Autoriza fabricar un ejemplar físico nuevo de esta edición y su primera distribución comercial en México; cada ejemplar nuevo adicional necesita otra licencia. No cede la obra, exclusividad, archivos fuente ni derechos morales. Su único canje digital queda vinculado definitivamente a la primera cuenta legítima; la reventa, regalo o devolución físicos no lo reponen. El vendedor debe informar su estado y entregar una clave sin canjear cuando lo haya ofrecido. La reventa lícita del mismo soporte es distinta de fabricar otro. Una impresión fallida solo puede rehacerse inutilizando sobrantes, sin producir copias adicionales.
+Licencia comercial independiente: ${displayTinta(i.saleUnits ?? 10)} Tintas o ${money(i.saleMoneyCents ?? 2000)} con tarjeta. No exige adquirir mecenazgo. Autoriza una sola impresión de esta edición, identificada por un folio y un código QR con clave de canje, y la primera venta de ese ejemplar en México. Cada ejemplar adicional requiere otra licencia. No cede la obra, exclusividad, archivos fuente ni derechos morales. Su único canje digital queda vinculado definitivamente a la primera cuenta legítima; la reventa, regalo o devolución físicos no lo reponen. El vendedor debe informar su estado y entregar una clave sin canjear cuando lo haya ofrecido. La reventa lícita del mismo soporte es distinta de fabricar otro. Una impresión fallida solo puede rehacerse inutilizando sobrantes, sin producir copias adicionales.
 
 El fabricante/vendedor cubre impresión, encuadernación, merma, embalaje, envío y su propio cobro e impuestos; esos gastos no se descuentan de la regalía pactada. Antes de vender deben identificarse editor e impresor, edición, formato, tirada autorizada, ISBN cuando proceda, créditos, precio público aplicable y responsable del depósito legal. La licencia no exime de esos requisitos ni autoriza desconocer el precio único; la revisión de la edición debe documentarlos. El precio de la licencia no es el precio del libro físico. Tloque solo cobra esta licencia salvo contrato distinto.
 
-Reparto del mecenazgo: con Tinta nueva pagada, ${share}% de la base editorial de ${money(i.supportUnits * TINTA_UNIT_CENTS)} corresponde al titular (${money(splitCents(i.supportUnits * TINTA_UNIT_CENTS, i.authorShareBps).authorCents)}). Con tarjeta: ${(i.directAuthorShareBps ?? i.authorShareBps) / 100}% del precio directo. Licencia comercial: regalía fija de ${money(i.saleAuthorFixedCents ?? COMMERCIAL_AUTHOR_CENTS)} por ejemplar con tarjeta o Tinta nueva pagada, independientemente del precio directo o del sobreprecio de recarga. No se calcula como el 75% del precio directo. La parte financiada con créditos históricos conserva ${(i.saleAuthorShareBps ?? 7500) / 100}% del efectivo atribuido a esa parte, incluso cero cuando no existe respaldo. Una operación mixta suma la fracción de regalía fija cubierta por Tinta nueva y la parte histórica, sin reducir silenciosamente una regalía prometida sobre efectivo nuevo. Este importe comercial se pacta por separado del mecenazgo. Cada desglose fija centavos exactos del titular y Tloque antes de pagar.
+Reparto del mecenazgo: con Tinta nueva pagada, ${share}% de la base editorial de ${money(i.supportUnits * TINTA_UNIT_CENTS)} corresponde al titular (${money(splitCents(i.supportUnits * TINTA_UNIT_CENTS, i.authorShareBps).authorCents)}). Con tarjeta: ${i.directAuthorShareBps / 100}% del precio directo (${money(splitCents(i.supportMoneyCents ?? i.supportUnits * TINTA_UNIT_CENTS, i.directAuthorShareBps).authorCents)}). Licencia comercial: regalía fija de ${money(i.saleAuthorFixedCents ?? COMMERCIAL_AUTHOR_CENTS)} por ejemplar con tarjeta o Tinta nueva pagada, con independencia de la recarga utilizada. La parte financiada con créditos históricos conserva ${(i.saleAuthorShareBps ?? 7500) / 100}% del efectivo atribuido a esa parte, incluso cero cuando no existe respaldo. Una operación mixta suma la fracción de regalía fija cubierta por Tinta nueva y la parte histórica, sin reducir silenciosamente una regalía prometida sobre efectivo nuevo. Este importe comercial se pacta por separado del mecenazgo. Cada desglose fija centavos exactos del titular y Tloque antes de pagar.
 
 Tarjetas de precio fijo: solo se venden con autorización de coleccionables, monetización, edición digital permanente y descarga. Incluyen la tarjeta y la edición digital identificada, sin folios de impresión adicionales. El titular fija el precio en Tintas; ${(i.cardAuthorShareBps ?? CARD_AUTHOR_SHARE_BPS) / 100}% del efectivo real atribuido al gasto corresponde al titular y el resto a Tloque. Esta base incluye el efectivo consumido de la recarga y conserva el reparto previo de tarjetas; no es el reparto editorial del mecenazgo. El comprador ve y acepta los importes exactos antes del débito.
 
-Tinta: la numeración visible es 20 veces las unidades internas históricas, sin modificar saldos, poder de compra ni comprobantes anteriores. Los nuevos paquetes son créditos pagados, sin bonos promocionales. Se gasta primero el saldo pagado nuevo y se atribuye proporcionalmente su efectivo real, incluido el sobreprecio del paquete; el último gasto consume el remanente exacto. El titular recibe su participación sobre la base editorial, no sobre ese sobreprecio; Tloque recibe el efectivo atribuido menos la regalía. No es el ${share}% del precio de la recarga. Los créditos históricos conservan su regla de respaldo primero: hasta $2.00 MXN por unidad interna (20 Tintas visibles), sin tomar respaldo de recargas nuevas. Una parte histórica sin respaldo no genera ingreso liquidable y se identifica en el desglose. Una operación mixta suma ambas bases. No se venden créditos nuevos sin respaldo ni se cuentan saldos sin gastar como beneficio. Papel cubre IA y voz y lleva un circuito separado.
+Tinta: la numeración visible es 20 veces las unidades internas históricas, sin modificar saldos, poder de compra ni comprobantes anteriores. Los nuevos paquetes son créditos pagados, sin bonos promocionales. Cada peso mexicano equivale a 10 Tintas en las nuevas recargas. Se consume primero el saldo pagado nuevo y se atribuye su efectivo real proporcionalmente hasta agotar el remanente. El titular recibe su participación sobre la base editorial y Tloque recibe el resto. Las recargas anteriores conservan el efectivo original. Los créditos históricos conservan su regla de respaldo primero: hasta $2.00 MXN por unidad interna (20 Tintas visibles), sin tomar respaldo de recargas nuevas. Una parte histórica sin respaldo no genera ingreso liquidable y se identifica en el desglose. Una operación mixta suma ambas bases. No se venden créditos nuevos sin respaldo ni se cuentan saldos sin gastar como beneficio. Papel cubre IA y voz y lleva un circuito separado.
 
 No se descuentan comisiones del procesador ni gastos operativos adicionales de la participación calculada del titular; se cubren con la parte de Tloque. Este circuito no calcula ni practica retenciones fiscales ni emite facturas. No presume exenciones: la revisión fiscal real debe confirmar el tratamiento y su compatibilidad antes de habilitar cobros. Si exige deducciones o funciones no implementadas, deberán incorporarse y aceptarse en otro acuerdo antes de operar. No se alteran importes históricos para simularlas.
 

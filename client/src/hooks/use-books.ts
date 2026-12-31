@@ -1,10 +1,12 @@
 import { accountFetch as fetch } from "@/lib/account-context"
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, buildUrl, type BookInput, type BookUpdateInput } from "@shared/routes";
+import { useMemo } from "react"
+import type { BookInput, BookUpdateInput } from "@shared/routes"
+import { BOOKS_PATH, BOOK_PATH, bookPath } from "@shared/book-paths"
 import { createAccountStore } from "@/lib/account-store";
 import { bookMetadata } from "@/lib/book-cache";
 import { getOfflineContent } from "@/lib/offline";
-import { AccountChangedError } from "@/lib/account-context"
+import { AccountChangedError, accountContext } from "@/lib/account-context"
 
 // Initialize offline storage
 const store = createAccountStore("books")
@@ -19,15 +21,23 @@ export class BookConflictError extends Error {
   }
 }
 
-export function useBooks(search = "") {
+async function mutationRoutes() {
+  const owner = accountContext.requireId()
+  const routes = await import("@shared/routes")
+  accountContext.assertCurrent(owner)
+  return routes
+}
+
+export function useBooks(search = "", enabled = true) {
   const query = useInfiniteQuery({
-    queryKey: [api.books.list.path, "pages", search],
+    queryKey: [BOOKS_PATH, "pages", search],
+    enabled,
     initialPageParam: "",
     getNextPageParam: (page: { books: any[]; next: string; cached: boolean }) => page.next || undefined,
     queryFn: async ({ pageParam, signal }) => {
       let response: Response | undefined
       try {
-        response = await fetch(`${api.books.list.path}?limit=50${search ? `&search=${encodeURIComponent(search)}` : ""}${pageParam ? `&before=${encodeURIComponent(pageParam)}` : ""}`, { credentials: "include", signal });
+        response = await fetch(`${BOOKS_PATH}?limit=50${search ? `&search=${encodeURIComponent(search)}` : ""}${pageParam ? `&before=${encodeURIComponent(pageParam)}` : ""}`, { credentials: "include", signal });
         if (!response.ok) throw new Error("Failed to fetch books");
         const data = await response.json();
         if (!Array.isArray(data)) throw new Error("Invalid book catalogue")
@@ -44,7 +54,8 @@ export function useBooks(search = "") {
       }
     },
   });
-  return { ...query, data: query.data?.pages.flatMap(page => page.books), usingCachedBooks: query.data?.pages.some(page => page.cached) ?? false }
+  const data = useMemo(() => query.data?.pages.flatMap(page => page.books), [query.data])
+  return { ...query, data, usingCachedBooks: query.data?.pages.some(page => page.cached) ?? false }
 }
 
 export function useMyBooks(enabled = true) {
@@ -62,12 +73,12 @@ export function useMyBooks(enabled = true) {
 
 export function useBook(id: number | null) {
   return useQuery({
-    queryKey: [api.books.get.path, id],
-    queryFn: async () => {
+    queryKey: [BOOK_PATH, id],
+    queryFn: async ({ signal }) => {
       if (!id || isNaN(id)) return null
-      const url = buildUrl(api.books.get.path, { id });
+      const url = bookPath(id)
       try {
-        const res = await fetch(url, { credentials: "include" });
+        const res = await fetch(url, { credentials: "include", signal });
         if ([401, 403, 404].includes(res.status)) return null;
         if (!res.ok) throw new Error("Failed to fetch book");
         const data = await res.json();
@@ -75,7 +86,7 @@ export function useBook(id: number | null) {
         catch (error) { if (error instanceof AccountChangedError) throw error }
         return data;
       } catch (error) {
-        if (error instanceof AccountChangedError) throw error
+        if (signal.aborted || error instanceof AccountChangedError) throw error
         const cached = await store.getItem<any>(`book_${id}`)
         // Legacy query caches may contain full text. They cannot authorize a download.
         if (cached) await store.setItem(`book_${id}`, bookMetadata(cached))
@@ -93,6 +104,7 @@ export function useCreateBook() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (data: BookInput) => {
+      const { api } = await mutationRoutes()
       const validated = api.books.create.input.parse(data);
       const res = await fetch(api.books.create.path, {
         method: api.books.create.method,
@@ -108,7 +120,7 @@ export function useCreateBook() {
       return res.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [api.books.list.path] });
+      queryClient.invalidateQueries({ queryKey: [BOOKS_PATH] });
       queryClient.invalidateQueries({ queryKey: ["/api/books/mine"] });
     },
   });
@@ -118,6 +130,7 @@ export function useUpdateBook() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({ id, ...updates }: { id: number } & BookUpdateInput) => {
+      const { api, buildUrl } = await mutationRoutes()
       const validated = api.books.update.input.parse(updates);
       const url = buildUrl(api.books.update.path, { id });
       const res = await fetch(url, {
@@ -145,8 +158,8 @@ export function useUpdateBook() {
       return updatedBook;
     },
     onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: [api.books.list.path] });
-      queryClient.invalidateQueries({ queryKey: [api.books.get.path, variables.id] });
+      queryClient.invalidateQueries({ queryKey: [BOOKS_PATH] });
+      queryClient.invalidateQueries({ queryKey: [BOOK_PATH, variables.id] });
       queryClient.invalidateQueries({ queryKey: ["/api/books/mine"] });
     },
   });
@@ -156,9 +169,9 @@ export function useDeleteBook() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (id: number) => {
-      const url = buildUrl(api.books.delete.path, { id });
+      const url = bookPath(id)
       const res = await fetch(url, { 
-        method: api.books.delete.method,
+        method: "DELETE",
         credentials: "include" 
       });
 
@@ -168,7 +181,7 @@ export function useDeleteBook() {
       catch (error) { if (error instanceof AccountChangedError) throw error }
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [api.books.list.path] });
+      queryClient.invalidateQueries({ queryKey: [BOOKS_PATH] });
       queryClient.invalidateQueries({ queryKey: ["/api/books/mine"] });
     },
   });

@@ -207,8 +207,15 @@ try {
   await page.locator('[role="dialog"]').waitFor({ state: "hidden" })
   await page.goto("http://127.0.0.1:4182/")
   await page.locator('.tq-orb-visual[data-visual-ready="true"]').waitFor({ timeout: 30000 })
-  await page.getByRole("button", { name: "Tu género", exact: true }).click({ delay: 1800 })
-  await page.getByRole("button", { name: "Apariencia", exact: true }).click()
+  const settingsOrb = page.getByRole("button", { name: "Tu género", exact: true })
+  const appearance = page.getByRole("button", { name: "Apariencia", exact: true })
+  // Wait for the real hold gesture on a software-rendered GPU. A fixed mouse
+  // delay can elapse before the main thread processes the first pointer event.
+  await settingsOrb.hover()
+  await page.mouse.down()
+  try { await appearance.waitFor() }
+  finally { await page.mouse.up() }
+  await appearance.click()
   await page.getByRole("button", { name: "Explorar el orbe", exact: true }).click()
   await page.locator('[role="dialog"] .tq-visual-slot[data-visual-ready="true"]').waitFor({ timeout: 30000 })
   assert.equal(await page.evaluate(() => Number(getComputedStyle(document.querySelector(".tq-visual-surface")).zIndex) > Number(getComputedStyle(document.querySelector(".tq-viewer-backdrop")).zIndex)), true, "the orb is painted above its inspection backdrop")

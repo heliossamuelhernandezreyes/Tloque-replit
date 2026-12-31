@@ -1,3 +1,4 @@
+import ClassicLinks from "@/components/ClassicLinks"
 import { accountFetch as fetch } from "@/lib/account-context"
 import { Link, useRoute } from "wouter"
 import { usePathname } from "wouter/use-browser-location"
@@ -60,7 +61,7 @@ function AuthorProfilePage({ pathname }: { pathname: string }) {
   const [, idParams] = useRoute("/author/id/:id")
   const [, classicParams] = useRoute("/author/classic/:name")
   const { cfg } = useGenre()
-  const { settings, t } = useSettings()
+  const { settings, t, updateSetting } = useSettings()
   const copy = authorCopy(settings.language)
   const { user, can, isLoading: authLoading } = useAuth()
   let routeName = ""
@@ -71,6 +72,7 @@ function AuthorProfilePage({ pathname }: { pathname: string }) {
     : classicParams ? `/api/authors/classic/${encodeURIComponent(routeName)}`
     : `/api/authors/${encodeURIComponent(routeName)}`
   const isAdmin = can("manageCatalog") && settings.adminMode
+  const manageClassic = !!classicParams && isAdmin
   const [editing, setEditing] = useState(false)
   const [publicView, setPublicView] = useState(false)
   const [importAuthor, setImportAuthor] = useState<string | null>(null)
@@ -78,9 +80,9 @@ function AuthorProfilePage({ pathname }: { pathname: string }) {
   const [payoutMessage, setPayoutMessage] = useState("")
 
   const { data: profile, isLoading, isError, refetch } = useQuery<AuthorProfile | null>({
-    queryKey: [profileUrl],
+    queryKey: [profileUrl, manageClassic],
     queryFn: async ({ signal }) => {
-      const res = await fetch(profileUrl + "?limit=24", { signal })
+      const res = await fetch(profileUrl + "?limit=24" + (manageClassic ? "&manage=1" : ""), { signal })
       if (res.status === 404 || res.status === 400) return null
       if (res.status === 409) return { ...(await res.json()), books: [], nextCursor: null }
       if (!res.ok) throw new Error("author_profile_unavailable")
@@ -189,6 +191,7 @@ function AuthorProfilePage({ pathname }: { pathname: string }) {
   </div></Layout>
   if (!profile) return <Layout><div className="mx-auto max-w-6xl space-y-4 px-5 py-16">
     <h1 className="font-display text-2xl text-white">{copy.notFound}</h1>
+    {classicParams && can("manageCatalog") && !settings.adminMode && <button type="button" onClick={() => updateSetting("adminMode", true)} className="min-h-11 block rounded-xl bg-amber-100 px-4 text-sm font-semibold text-black">Activar modo administrador</button>}
     <Link href="/" className="inline-flex min-h-11 items-center gap-2 text-amber-100 underline underline-offset-4">
       <ArrowLeft className="h-4 w-4" />{t("backToHome")}
     </Link>
@@ -295,13 +298,22 @@ function AuthorProfilePage({ pathname }: { pathname: string }) {
             </div>
           </div>
 
+          {isClassic && isAdmin && <div className="mt-5 rounded-2xl border border-amber-200/25 bg-amber-100/5 p-4">
+            <p className="text-xs font-semibold uppercase tracking-wider text-amber-100">Administración del autor clásico</p>
+            <p className="mt-1 text-sm leading-6 text-zinc-300">Gestiona la ficha editorial de {classicName} y sus obras importadas, sin iniciar sesión como el autor.</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" onClick={() => setEditing(true)} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/20 px-4 text-sm text-white"><Pencil className="h-4 w-4" />Editar perfil, foto y banner</button>
+              <button type="button" onClick={() => setImportAuthor(classicName)} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-amber-100 px-4 text-sm font-semibold text-black"><LibraryBig className="h-4 w-4" />Agregar obras de Gutenberg</button>
+              <ClassicLinks key={classicName} name={classicName} profileUrl={profileUrl} worksUrl={worksUrl} />
+            </div>
+          </div>}
           <div className="mt-5 flex flex-wrap gap-2">
             {sourceAuthors.names.map(name => <button type="button" key={name} onClick={() => setImportAuthor(name)}
               className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-xl border border-amber-200/30 px-4 text-start text-sm text-amber-100 hover:bg-amber-100/10">
               <LibraryBig className="h-4 w-4 shrink-0" />
               {sourceAuthors.names.length === 1 ? copy.gutenberg : gutenbergCopy(settings.language).byAuthor.replace("{name}", name)}
             </button>)}
-            {canEdit && <button type="button" onClick={() => setEditing(true)}
+            {canEdit && !(isClassic && isAdmin) && <button type="button" onClick={() => setEditing(true)}
               className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/20 px-4 text-sm text-zinc-100 hover:bg-white/10">
               <Pencil className="h-4 w-4" />{isClassic ? t("editProfileAdmin") : t("editProfile")}
             </button>}
@@ -400,7 +412,7 @@ function AuthorProfilePage({ pathname }: { pathname: string }) {
             )}
           </div>}
 
-          <AuthorWorks url={worksUrl} initialPage={profile} isOwner={isOwner && !publicView} />
+          <AuthorWorks key={worksUrl + ":" + String(manageClassic)} url={worksUrl} initialPage={profile} isOwner={isOwner && !publicView} manageClassic={manageClassic && isClassic} />
         </div>
 
       </div>

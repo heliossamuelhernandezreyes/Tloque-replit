@@ -1,3 +1,4 @@
+import { BOOKS_PATH, BOOK_PATH } from "./book-paths"
 import { z } from 'zod';
 import { patchSchema } from './patch-schema';
 import { insertBookSchema, books } from './schema';
@@ -20,14 +21,14 @@ export const api = {
   books: {
     list: {
       method: 'GET' as const,
-      path: '/api/books' as const,
+      path: BOOKS_PATH,
       responses: {
         200: z.array(z.custom<typeof books.$inferSelect>()),
       },
     },
     get: {
       method: 'GET' as const,
-      path: '/api/books/:id' as const,
+      path: BOOK_PATH,
       responses: {
         200: z.custom<typeof books.$inferSelect>(),
         404: errorSchemas.notFound,
@@ -35,7 +36,7 @@ export const api = {
     },
     create: {
       method: 'POST' as const,
-      path: '/api/books' as const,
+      path: BOOKS_PATH,
       input: insertBookSchema.extend({ legalAcceptance: publicationAcceptanceSchema.optional() }),
       responses: {
         201: z.custom<typeof books.$inferSelect>(),
@@ -44,7 +45,7 @@ export const api = {
     },
     update: {
       method: 'PUT' as const,
-      path: '/api/books/:id' as const,
+      path: BOOK_PATH,
       input: patchSchema(insertBookSchema).extend({
         expectedRevision: z.number().int().min(1),
         expectedDraftRevision: z.number().int().min(0).optional(),
@@ -62,7 +63,7 @@ export const api = {
     },
     delete: {
       method: 'DELETE' as const,
-      path: '/api/books/:id' as const,
+      path: BOOK_PATH,
       responses: {
         204: z.void(),
         404: errorSchemas.notFound,

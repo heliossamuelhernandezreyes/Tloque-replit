@@ -10,6 +10,7 @@ import { BookCard } from "./book-card"
 import QueryNotice from "./QueryNotice"
 
 export type AuthorWork = ComponentProps<typeof BookCard> & {
+  status?: "draft" | "published" | "review" | "deleted"
   gutenbergId?: number | null
   originalLanguage?: string | null
   sourceMetadata?: Record<string, unknown>
@@ -20,20 +21,21 @@ export type AuthorWorksPage = {
   nextCursor: number | null
 }
 
-export default function AuthorWorks({ url, initialPage, isOwner }: {
-  url: string; initialPage: AuthorWorksPage; isOwner: boolean
+export default function AuthorWorks({ url, initialPage, isOwner, manageClassic = false }: {
+  url: string; initialPage: AuthorWorksPage; isOwner: boolean; manageClassic?: boolean
 }) {
   const { settings, t } = useSettings()
   const copy = authorCopy(settings.language)
   const [input, setInput] = useState("")
   const [search, setSearch] = useState("")
   const catalog = useInfiniteQuery({
-    queryKey: [url, search],
+    queryKey: [url, search, manageClassic],
     initialPageParam: null as number | null,
     initialData: search ? undefined : { pages: [initialPage], pageParams: [null] },
     getNextPageParam: page => page.nextCursor ?? undefined,
     queryFn: async ({ pageParam, signal }): Promise<AuthorWorksPage> => {
       const query = new URLSearchParams()
+      if (manageClassic) query.set("manage", "1")
       if (search) query.set("q", search)
       if (pageParam) query.set("before", String(pageParam))
       const response = await accountFetch(url + "?" + query, { signal })
@@ -71,6 +73,11 @@ export default function AuthorWorks({ url, initialPage, isOwner }: {
     {works.length > 0 && <div aria-busy={catalog.isFetching} className="mt-5 grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-5">
       {works.map(work => <article key={work.id} className="min-w-0">
         <BookCard {...work} showAuthor={false} />
+        {"editorialLink" in work && !!work.editorialLink && <p className="mt-2 break-words text-xs leading-5 text-amber-100">Obra vinculada · {work.author}</p>}
+        {manageClassic && <div className="mt-2 flex flex-col gap-1 rounded-lg border border-amber-100/20 p-2 text-xs">
+          <span className={work.status === "published" ? "text-emerald-200" : "text-amber-100"}>{work.status === "published" ? "Publicada" : work.status === "draft" ? "Borrador · puedes editar" : "En revisión"}</span>
+          {(work.status === "draft" || work.status === "published") && <Link href={`/editor?id=${work.id}&source=server&status=${work.status}`} className="inline-flex min-h-11 items-center rounded-md border border-white/20 px-2 text-white">Editar obra</Link>}
+        </div>}
         {work.gutenbergId && <a href={`https://www.gutenberg.org/ebooks/${work.gutenbergId}`} target="_blank" rel="noreferrer"
           className="mt-1 inline-flex min-h-11 items-center gap-1 break-words text-xs text-amber-100/80 underline-offset-4 hover:underline">
           {work.originalLanguage && gutenbergLanguageName(work.originalLanguage) + " · "}Gutenberg #{work.gutenbergId}

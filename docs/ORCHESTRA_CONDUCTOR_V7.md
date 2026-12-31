@@ -13,7 +13,7 @@ V7 closes continuity defects found after the V6 ensemble release. It remains the
 | Orchestral interpreter | `tloque-orchestral-interpreter-v1` | Phrase, harmony, expression and stage intent |
 | Universal director | `tloque-universal-performance-director-v6-orchestral-interpreter` | V1 interpretation plus V6 musician gesture and V7 ensemble decision |
 | Native sample player | `tloque-native-sample-player-v3-acoustic-continuity` | Preserve authored sample envelopes while applying eligible V6/V7 shaping |
-| Bank-free synth | `tloque-orchestral-synth-v5-acoustic-continuity` | Consume the V7 decision in spectral and physical voices |
+| Bank-free synth | `tloque-orchestral-synth-v6-resonant-strings` | Consume the V7 decision in spectral and physical voices |
 | Hybrid performance | `tloque-native-hybrid-performance-v6-acoustic-continuity` | Transport the exact V7 decision to subordinate overlays |
 | Bowed overlay | `bowed-string-overlay-v5-acoustic-continuity` | Conducted continuous string body |
 | Air overlay | `air-column-overlay-v1.4-acoustic-continuity` | Conducted air-column body |

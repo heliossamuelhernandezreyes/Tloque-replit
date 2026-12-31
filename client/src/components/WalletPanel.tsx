@@ -37,6 +37,11 @@ interface Props {
 export default function WalletPanel({ open, onClose, accentColor, accentGlow }: Props) {
   const { t, settings } = useSettings()
   const queryClient = useQueryClient()
+  const refreshPurchasingPower = () => {
+    for (const key of ["/api/wallet", "/api/tokens/quote", "/api/cards/quote"]) {
+      void queryClient.invalidateQueries({ queryKey: [key] })
+    }
+  }
   const [acceptedPackKey, setAcceptedPackKey] = useState("")
   const legal = useQuery<{hash:string; documents:LegalDocument[]}>({ queryKey:["/api/legal/documents"], enabled:open, staleTime:0,
     queryFn: async()=>{ const response=await fetch("/api/legal/documents",{cache:"no-store"}); if(!response.ok) throw new Error("No se pudieron cargar las condiciones"); return response.json() } })
@@ -78,7 +83,7 @@ export default function WalletPanel({ open, onClose, accentColor, accentGlow }: 
         const order: WalletOrderStatus = await response.json()
         if (reconcileWalletIntent(localStorage, order) && order.status === "paid") {
           setPreviousConfirmed(true)
-          void queryClient.invalidateQueries({ queryKey: ["/api/wallet"] })
+          refreshPurchasingPower()
         }
       }
       return true
@@ -129,7 +134,7 @@ export default function WalletPanel({ open, onClose, accentColor, accentGlow }: 
       }
       if (data?.replayed) setPreviousConfirmed(true)
       else setCredited(data?.credited || 0)
-      queryClient.invalidateQueries({ queryKey: ["/api/wallet"] })
+      refreshPurchasingPower()
     },
   })
 
@@ -212,7 +217,7 @@ export default function WalletPanel({ open, onClose, accentColor, accentGlow }: 
               </motion.div>
             )}
 
-            <p className="mb-3 text-xs leading-6 text-white/70">La lectura es gratuita. Compras la cantidad exacta de Tintas indicada, sin bonos. El precio por Tinta baja con el paquete: 200 Tintas cubren el mecenazgo de un libro y su base editorial es $20 MXN. La base editorial de una Tinta es $0.10 MXN; su precio de compra depende del paquete. Los precios de prestaciones se expresan en Tintas enteras, inicialmente en pasos de 20. El autor acumula ganancias en MXN. Los saldos históricos conservan su poder de compra con numeración ×20.</p>
+            <p className="mb-3 text-xs leading-6 text-white/70">Cada peso equivale a 10 Tintas. Con 200 Tintas puedes apoyar un libro, apoyar dos cuentos o adquirir una licencia para imprimir y vender un ejemplar con código.</p>
             {legal.data?.documents.filter(document=>document.id === "terms").map(document=><details className="mb-3 text-xs text-white/65" key={document.id}><summary>Condiciones de Tinta · {document.version}</summary><p className="mt-2 whitespace-pre-line leading-6">{document.text}</p></details>)}
             {legal.isError && <button className="mb-3 underline" onClick={()=>void legal.refetch()}>Reintentar carga de condiciones</button>}
             <label className="mb-4 flex min-h-11 items-start gap-2 text-xs text-white/70"><input type="checkbox" checked={!!legal.data && acceptedPackKey===packKey} disabled={!legal.data || !packsData?.commerceVersion} onChange={event=>setAcceptedPackKey(event.target.checked?packKey:"")} />Acepto las condiciones y los precios de los paquetes mostrados, en MXN.</label>
@@ -227,9 +232,11 @@ export default function WalletPanel({ open, onClose, accentColor, accentGlow }: 
               )}
             </p>
             <div className="space-y-2">
-              {(packsData?.packs || []).map((p, index, all) => {
+              {(packsData?.packs || []).map((p, _index, all) => {
                 const unitPrice = p.cents / 100 / displayTinta(p.tinta)
-                const isBestValue = index === all.length - 1
+                // Compare cents per stored unit without rounding. Tied prices have no winner.
+                const isBestValue = all.length > 1 && all.every(other =>
+                  other.id === p.id || other.cents * p.tinta > p.cents * other.tinta)
                 const locale = LANGUAGE_META[settings.language].locale
                 const totalPrice = new Intl.NumberFormat(locale, {
                   style: "currency", currency: "MXN", maximumFractionDigits: 0,

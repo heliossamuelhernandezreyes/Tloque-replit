@@ -1,3 +1,4 @@
+import { resumeStatus } from "@shared/reading-place"
 import { authorPath } from "@shared/author-path"
 import { accountStorage as localStorage, accountFetch as fetch } from "@/lib/account-context"
 import { useRoute, useLocation, useSearch } from "wouter"
@@ -83,7 +84,7 @@ export default function BookPage() {
     if (found) setLocalBook(found)
     // La PROPIEDAD real se decide contra el servidor (más abajo, con authorId).
     // Aquí solo marcamos borradores locales que aún no están en el servidor.
-    if (isDraftBook) setIsDraft(true)
+    setIsDraft(isDraftBook)
     setIsSaved(!!saved.find((b: any) => String(b.id) === String(id)))
   }, [id])
 
@@ -103,6 +104,7 @@ export default function BookPage() {
   const queryClient = useQueryClient()
   const showAdmin   = isAdmin && settings.adminMode
   const isClassic = !!(book?.isClassic)
+  const isUnpublished = isDraft || book?.status === "draft" || book?.status === "review"
 
   const search = useSearch()
   const orderId = new URLSearchParams(search).get("paid") || ""
@@ -226,21 +228,13 @@ export default function BookPage() {
     } finally { setIsDownloading(false) }
   }
 
+  const timeRead = book ? readingTime(book) : ""
+  const chapterCount = book?.chapters?.length || (book?.content ? 1 : 0)
+  const { chapter, started: hasSavedProgress, percent: readProgress } = resumeStatus(localStorage, book || { id }, chapterCount)
   function startReading() {
-    const savedChapter = localStorage.getItem(`reading_chapter_${id}`)
-    const chapter = savedChapter ? Number(savedChapter) : 0
     setLocation(`/read/${id}/${chapter + 1}`)
   }
 
-  const timeRead     = book ? readingTime(book) : ""
-  const chapterCount = book?.chapters?.length || (book?.content ? 1 : 0)
-  const hasSavedProgress = !!localStorage.getItem(`reading_chapter_${id}`)
-    && Number(localStorage.getItem(`reading_chapter_${id}`)) > 0
-  const readProgress = (() => {
-    if (!chapterCount) return 0
-    const savedCh = Number(localStorage.getItem(`reading_chapter_${id}`) || 0)
-    return Math.min(100, Math.round((savedCh / chapterCount) * 100))
-  })()
   const shownCover = coverFor(book, user?.id)
   const isPremiumView = showingPremium(book, user?.id)
   const hasImage = !!shownCover && !imgFailed
@@ -506,6 +500,7 @@ export default function BookPage() {
             <motion.button
               whileHover={{ scale: 1.015 }}
               whileTap={{ scale: 0.975 }}
+              data-testid="book-resume"
               onClick={startReading}
               className="relative w-full py-4 rounded-2xl font-semibold text-sm tracking-wide font-sans overflow-hidden"
               style={isClassic ? {
@@ -547,7 +542,7 @@ export default function BookPage() {
             </div>}
 
             {/* Ejemplares físicos — solo obras de autores vivos del catálogo */}
-            {!isClassic && numericId !== null && book.authorId && user && (
+            {!isUnpublished && !isClassic && numericId !== null && book.authorId && user && (
               <TokensPanel
                 bookId={numericId}
                 accentColor={gc.color}
@@ -560,7 +555,7 @@ export default function BookPage() {
             )}
 
             {/* Tarjetas coleccionables de la obra */}
-            {!isClassic && numericId !== null && book.authorId && (
+            {!isUnpublished && !isClassic && numericId !== null && book.authorId && (
               <CardsGallery
                 bookId={numericId}
                 accentColor={gc.color}
@@ -572,7 +567,7 @@ export default function BookPage() {
             {isMine && (
               <motion.button
                 whileTap={{ scale: 0.97 }}
-                onClick={() => setLocation(`/editor?id=${id}&status=${isDraft ? "draft" : "published"}`)}
+                onClick={() => setLocation(`/editor?id=${id}&status=${isUnpublished ? "draft" : "published"}`)}
                 className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl text-sm font-sans"
                 style={{
                   background: "rgba(255,255,255,0.05)",

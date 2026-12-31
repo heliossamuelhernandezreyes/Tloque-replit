@@ -1,3 +1,4 @@
+import { scheduleReadingVoice } from "./ReadingEnsemble"
 import { linearScoreRecipeFor } from "@shared/audio"
 import { ORCHESTRAL_SYNTH_MODULE_ID } from "@shared/orchestral-synthesis"
 import { hybridSourceMasterApproved } from "@shared/native-hybrid-approval-registry"
@@ -18,8 +19,8 @@ import { encodeAudioBufferToWav, type ScoreExportOptions, type ScoreExportQualit
 import { schedulePhysicalReedVoice } from "./PhysicalReedModel"
 import { scheduleFallbackSynthVoice } from "./FallbackScoreSynth"
 import { reserveOrchestralSynthSources, scheduleOrchestralSynthVoice } from "./OrchestralSynthVoice"
-import { buildOrchestralSynthRenderUnits } from "./OrchestralSynthPlan"
-import { prepareOrchestralStringDsp, scheduleOrchestralStringPhrase } from "./OrchestralStringVoice"
+import { buildOrchestralSynthPlan, buildOrchestralSynthRenderUnits } from "./OrchestralSynthPlan"
+import { isBowedOrchestralString, prepareOrchestralStringDsp, scheduleOrchestralStringPhrase } from "./OrchestralStringVoice"
 import { buildPerformedRecipeV2 } from "./PerformanceEngine"
 import { scoreTrackExpression, scoreTrackTimbre } from "./ScoreAudioMath"
 import { fetchAudioResource } from "./AudioResourceCache"
@@ -29,6 +30,8 @@ const MAX_OFFLINE_TOTAL_FLOAT_BYTES = 300 * 1024 * 1024
 
 type HybridExportMode = "none" | "quality"
 export interface NativeSampleScoreExportOptions extends ScoreExportOptions {
+  /** Reproduce the local reader calibration for a synth-only listening test. */
+  liveReading?: boolean
   hybridMode?: HybridExportMode
   /** Diagnostic/certification renders must never become builtin synthesis after preflight. */
   strictNativeSources?: boolean
@@ -214,12 +217,12 @@ export async function renderTloqueScoreWithNativeSamplePackToWav(
 
   options.onProgress?.(0.20)
   const context = new OfflineAudioContext(2, totalFrames, profile.sampleRate)
-  await prepareOrchestralStringDsp(context)
+  if (!orchestralSynthesis || (!options.liveReading && recipe.plan.tracks.some(track => isBowedOrchestralString(track.instrument)))) await prepareOrchestralStringDsp(context)
   const index = buildNativeRecipeIndex(recipe)
   const gestureByEventIndex = new Map(universalPerformance.events.map(decision => [decision.eventIndex, decision.gesture] as const))
   const conductorByEventIndex = new Map(universalPerformance.events.map(decision => [decision.eventIndex, decision.conductor] as const))
-  const hybridPerformance = buildNativeHybridPerformancePlan(performedRecipe, gestureByEventIndex, conductorByEventIndex)
-  const graph = createNativeRenderGraph(context, index.trackById, context.destination)
+  const hybridPerformance = orchestralSynthesis ? null : buildNativeHybridPerformancePlan(performedRecipe, gestureByEventIndex, conductorByEventIndex)
+  const graph = createNativeRenderGraph(context, index.trackById, context.destination, orchestralSynthesis && options.liveReading)
   for (const track of recipe.plan.tracks) {
     const timbre = scoreTrackTimbre(track)
     graph.createTrackPath(track.id, track.gain * timbre.level * scoreTrackExpression(track), track.brightness, track.pan)
@@ -288,12 +291,18 @@ export async function renderTloqueScoreWithNativeSamplePackToWav(
     }
   }
 
-  for (const unit of buildOrchestralSynthRenderUnits(recipe, fallbackTrackIds)) {
+  const reading = orchestralSynthesis && options.liveReading
+  const units = reading
+    ? buildOrchestralSynthPlan(recipe, fallbackTrackIds, universalPerformance).map(event => ({ kind: "event" as const, event }))
+    : buildOrchestralSynthRenderUnits(recipe, fallbackTrackIds, universalPerformance)
+  for (const unit of units) {
     const event = unit.kind === "event" ? unit.event : unit.events[0]
     const track = index.trackById.get(event.trackId), destination = graph.trackGain.get(event.trackId)
     if (!track || !destination) continue
     const controls = index.controlsByTrack.get(track.id) ?? []
-    const count = unit.kind === "string-phrase"
+    const count = reading
+      ? scheduleReadingVoice(context, destination, 0, event, track, controls)
+      : unit.kind === "string-phrase"
       ? scheduleOrchestralStringPhrase(
           context,
           destination,
@@ -309,7 +318,7 @@ export async function renderTloqueScoreWithNativeSamplePackToWav(
     if (count < expected) throw new Error("El render supera el presupuesto de voces sintéticas; reduce la polifonía o exporta por secciones")
   }
 
-  for (const unit of buildNativeHybridRenderUnits(hybridPerformance)) {
+  for (const unit of hybridPerformance ? buildNativeHybridRenderUnits(hybridPerformance) : []) {
     const decision = unit.kind === "event" ? unit.decision : unit.decisions[0]
     const { event } = decision
     const source = calibratedHybridSource(decision.source, options.hybridCalibrationSource)

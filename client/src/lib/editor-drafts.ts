@@ -37,6 +37,23 @@ export function editorDraftContentHash(value: unknown): string {
   return (hash >>> 0).toString(16).padStart(8, "0")
 }
 
+/** Compare only fields the writer can edit, not server defaults or snapshots.
+ * Equal synchronized content is not an unsaved recovery candidate. */
+export function sameEditableManuscript(left: unknown, right: unknown): boolean {
+  const editable = (value: unknown) => {
+    const b = (value && typeof value === "object" ? value : {}) as Record<string, any>
+    const text = (key: string) => typeof b[key] === "string" ? b[key] : ""
+    const coverFx = b.coverFx?.mode === "layered"
+      ? { mode: "layered", layers: b.coverFx.layers || {} }
+      : { mode: "simple", layers: {} }
+    return { title: text("title"), author: text("author"), synopsis: text("synopsis"), genre: text("genre"),
+      type: text("type") || "book", coverUrl: text("coverUrl"), coverFx,
+      backCoverUrl: text("backCoverUrl"), premiumCoverUrl: text("premiumCoverUrl"), premiumBackUrl: text("premiumBackUrl"),
+      spotifyLink: text("spotifyLink"), chapters: Array.isArray(b.chapters) ? b.chapters.map((c: any) => ({ title: typeof c?.title === "string" ? c.title : "", content: typeof c?.content === "string" ? c.content : "" })) : [] }
+  }
+  return stableJson(editable(left)) === stableJson(editable(right))
+}
+
 export type DraftRecoveryDecision = "same" | "recover" | "stale" | "unknown"
 
 export function classifyDurableDraft<T>(

@@ -28,6 +28,7 @@ type CatalogOptions = {
   limit?: number
   author?: string
   authorId?: number | null
+  manageClassic?: boolean
   search?: string
   title?: string
 }
@@ -49,19 +50,31 @@ export class DatabaseStorage implements IStorage {
     // de cada obra hacía crecer el primer arranque con toda la biblioteca.
     // El contenido completo se obtiene únicamente al abrir /api/books/:id.
     const { content: _content, chapters: _chapters, clientDraftId: _draftId, ...summaryColumns } = getTableColumns(books)
-    const pattern = `%${(options.title || options.search || "").replace(/[\\%_]/g, "\\$&")}%`
+    // Keep literal % and _ searches. Fold diacritics without installing a PG extension.
+    const fold = (column: typeof books.title | typeof books.author | typeof books.genre) =>
+      sql`lower(translate(normalize(${column}, NFC), 'ÁÉÍÓÚÜáéíóúüÑ', 'AEIOUUaeiouuñ'))`
+    const query = (options.title || options.search || "").normalize("NFC").toLowerCase()
+      .replace(/[áéíóúü]/g, ch => ch.normalize("NFD")[0])
+    const pattern = `%${query.replace(/[\\%_]/g, "\\$&")}%`
+    const linked = options.author && options.authorId === null
+      ? sql<boolean>`exists(select 1 from classic_links l where l.book_id=${books.id} and l.profile_key=${options.author.trim().normalize("NFC").toLowerCase()})`
+      : sql<boolean>`false`
+    const visible = options.manageClassic && options.authorId === null
+      ? sql`(${books.status}='published' or (${books.status}='draft' and ${books.isClassic}=true and ${books.gutenbergId} > 0 and ${books.sourceMetadata}->>'provider'='gutenberg'))`
+      : eq(books.status, "published")
     return await db.select({
       ...summaryColumns,
+      editorialLink: linked,
       chapterCount: sql<number>`case
         when jsonb_typeof(${books.chapters}) = 'array' then jsonb_array_length(${books.chapters})
         when length(${books.content}) > 0 then 1 else 0 end`,
       openingLine: sql<string>`left(coalesce(nullif(${books.chapters}->0->>'content', ''), ${books.content}, ''), 320)`,
-    }).from(books).where(and(eq(books.status, "published"), eq(books.rightsHold, false),
+    }).from(books).where(and(visible, eq(books.rightsHold, false),
       options.before ? sql`${books.id} < ${options.before}` : undefined,
-      options.author ? sql`lower(${books.author}) = lower(${options.author})` : undefined,
+      options.author ? sql`(lower(${books.author}) = lower(${options.author}) or ${linked})` : undefined,
       options.authorId === null ? isNull(books.authorId) : options.authorId === undefined ? undefined : eq(books.authorId, options.authorId),
-      options.title ? sql`${books.title} ilike ${pattern}`
-        : options.search ? sql`(${books.title} ilike ${pattern} or ${books.author} ilike ${pattern} or ${books.genre} ilike ${pattern})` : undefined,
+      options.title ? sql`${fold(books.title)} like ${pattern}`
+        : options.search ? sql`(${fold(books.title)} like ${pattern} or ${fold(books.author)} like ${pattern} or ${fold(books.genre)} like ${pattern})` : undefined,
     )).orderBy(desc(books.id)).limit(Math.min(100, Math.max(1, Math.floor(options.limit || 50))))
   }
 

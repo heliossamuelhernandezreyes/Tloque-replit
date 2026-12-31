@@ -1,3 +1,6 @@
+import { editionShelf, pinEdition } from "@shared/edition-shelf"
+import { accountStorage } from "@/lib/account-context"
+import { chapterMatches } from "@shared/reading-place"
 import { accountFetch as fetch } from "@/lib/account-context"
 import { useEffect, useRef, useState } from "react"
 import * as Dialog from "@radix-ui/react-dialog"
@@ -61,14 +64,18 @@ function GutenbergExplorer({ onClose, initialQuery, initialAuthor }: { onClose: 
   const [, navigate] = useLocation()
   const { toast } = useToast()
   const { can } = useAuth()
-  const { settings, t } = useSettings()
-  const isAdmin = can("manageCatalog") && (settings.adminMode ?? true)
+  const { settings, updateSetting, t } = useSettings()
+  const canManageCatalog = can("manageCatalog")
+  const isAdmin = canManageCatalog && (settings.adminMode ?? true)
   const { cfg } = useGenre()
   const copy = gutenbergCopy(settings.language)
   const queryClient = useQueryClient()
   const [query, setQuery] = useState(initialQuery)
+  const [shelf, setShelf] = useState(() => editionShelf(accountStorage))
+  const [sampleQuery, setSampleQuery] = useState("")
+  const label = (es: string, en: string) => settings.language === "es" ? es : en
   const [filters, setFilters] = useState({
-    query: initialQuery, author: initialAuthor, lang: initialAuthor || gutenbergIdFromQuery(initialQuery) ? "all" : String(settings.language),
+    mode: "standard" as "standard" | "flexible", query: initialQuery, author: initialAuthor, lang: initialAuthor || gutenbergIdFromQuery(initialQuery) ? "all" : String(settings.language),
     topic: "" as GutenbergTopic, sort: "popular" as GutenbergSort, page: 1,
   })
   const [selected, setSelected] = useState<GutenbergPreview | null>(null)
@@ -98,7 +105,7 @@ function GutenbergExplorer({ onClose, initialQuery, initialAuthor }: { onClose: 
   const catalog = useQuery({
     queryKey: ["gutenberg-catalog", filters, isAdmin],
     queryFn: ({ signal }) => readJson<GutenbergCatalogPage>("/api/gutenberg/catalog?" + new URLSearchParams({
-      q: filters.query, author: filters.author, lang: filters.lang, topic: filters.topic, sort: filters.sort, page: String(filters.page),
+      mode: filters.mode, q: filters.query, author: filters.author, lang: filters.lang, topic: filters.topic, sort: filters.sort, page: String(filters.page),
       includeUnpublished: String(isAdmin),
     }), signal), staleTime: 120_000, gcTime: 180_000, retry: false, refetchOnWindowFocus: false,
   })
@@ -122,7 +129,7 @@ function GutenbergExplorer({ onClose, initialQuery, initialAuthor }: { onClose: 
   }
   const browseAuthor = (author: string) => {
     setQuery("")
-    editFilters({ author, query: "", lang: "all", topic: "" })
+    editFilters({ mode: "standard", author, query: "", lang: "all", topic: "" })
     requestAnimationFrame(() => searchInput.current?.focus())
   }
   const openExisting = (bookId: number, status?: string) => {
@@ -143,10 +150,11 @@ function GutenbergExplorer({ onClose, initialQuery, initialAuthor }: { onClose: 
       const data = await readJson<GutenbergPreview>("/api/gutenberg/preview/" + book.id + "?lang=" + settings.language, controller.signal)
       if (!mounted.current || generation !== previewGeneration.current) return
       if (data.existingBookId) { openExisting(data.existingBookId, data.existingStatus); return }
-      if (typeof data.title !== "string" || !Array.isArray(data.chapters)) throw new Error(copy.error)
+      if (data.gutenbergId !== book.id || typeof data.title !== "string" || !Array.isArray(data.chapters) || !data.chapters.length) throw new Error(copy.error)
       setTitle(data.title.slice(0, 200))
       setSynopsis(data.synopsis)
       setGenre(data.detectedGenre)
+      setSampleQuery("")
       setChapter(0)
       setSelected(data)
       detailPane.current?.scrollTo({ top: 0 })
@@ -171,6 +179,7 @@ function GutenbergExplorer({ onClose, initialQuery, initialAuthor }: { onClose: 
       })
       void queryClient.invalidateQueries({ queryKey: ["/api/books"] })
       void queryClient.invalidateQueries({ queryKey: ["gutenberg-catalog"] })
+      void queryClient.invalidateQueries({ predicate: query => String(query.queryKey[0]).startsWith("/api/authors/") })
       if (mounted.current) {
         toast({ title: data.book.status === "draft" ? copy.draftSaved : copy.publish + " ✓" })
         openExisting(data.book.id, data.book.status)
@@ -187,6 +196,14 @@ function GutenbergExplorer({ onClose, initialQuery, initialAuthor }: { onClose: 
     } finally { if (mounted.current) setSaving(false) }
   }
 
+  const pinned = shelf.some(item => item.gutenbergId === selected?.gutenbergId)
+  function togglePin() {
+    if (!selected) return
+    const result = pinEdition(accountStorage, selected, !pinned)
+    if (result === "ok") setShelf(editionShelf(accountStorage))
+    else toast({ title: result === "full" ? label("Ya guardaste 40 ediciones. Quita una para añadir otra.", "Remove a saved edition to free up space.") : label("No se pudo guardar en este dispositivo", "Could not save on this device") })
+  }
+  const matches = sampleQuery.trim() ? selected?.chapters.map((ch, i) => ({title:ch.title,i})).filter(ch=>chapterMatches(ch.title,ch.i,sampleQuery)) : null
   const currentChapter = selected?.chapters[chapter]
   const existingImport = saveError?.existing
   const sourceAuthors = [...new Set((selected?.authors || requested?.authors || [])
@@ -211,7 +228,7 @@ function GutenbergExplorer({ onClose, initialQuery, initialAuthor }: { onClose: 
           const value = query.trim()
           const isEdition = !!gutenbergIdFromQuery(value)
           const scoped = filters.lang !== "all" || !!filters.author || !!filters.topic
-          if (isEdition && scoped) editFilters({ query: value, author: "", lang: "all", topic: "" })
+          if (isEdition && (scoped || filters.mode === "flexible")) editFilters({ mode: "standard", query: value, author: "", lang: "all", topic: "" })
           else if (value === filters.query && filters.page === 1) void catalog.refetch()
           else editFilters({ query: value })
         }} className="space-y-3">
@@ -237,8 +254,23 @@ function GutenbergExplorer({ onClose, initialQuery, initialAuthor }: { onClose: 
             <label className="block space-y-1 text-xs text-zinc-400">{copy.topic}<select aria-label={copy.topic} className={field} value={filters.topic} onChange={event => editFilters({ topic: event.target.value as GutenbergTopic })}>
               {GUTENBERG_TOPICS.map((value, i) => <option key={value} value={value} className="bg-zinc-900">{copy.topics[i]}</option>)}
             </select></label>
+            <button type="button" data-testid="gb-flex" className={button + " w-full aria-pressed:border-amber-200/70"} aria-pressed={filters.mode === "flexible"}
+              disabled={!query.trim() || !!gutenbergIdFromQuery(query)}
+              onClick={() => editFilters({query: query.trim(), mode: filters.mode === "standard" ? "flexible" : "standard"})}>
+              {filters.mode === "standard" ? label("Búsqueda flexible","Flexible search") : label("Volver a búsqueda normal","Standard search")}</button>
+            <p className="text-xs leading-5 text-zinc-300">{label("La búsqueda flexible admite palabras incompletas, sin tildes y un error en un nombre o título. Conserva tus filtros.", "Flexible search allows fragments, missing accents and one typo. Your filters stay active.")}</p>
           </fieldset>
         </form>
+        {shelf.length > 0 && <details className="mt-3 rounded-xl border border-white/10 px-3">
+          <summary className="cursor-pointer py-3 text-sm text-amber-100">{label("Para revisar", "For later")} · {shelf.length}</summary>
+          {shelf.map(item => <div className="flex items-center gap-2 border-t border-white/10" key={item.gutenbergId}>
+            <button type="button" className="min-h-11 min-w-0 flex-1 text-start text-sm" disabled={saving}
+              onClick={() => { setQuery(String(item.gutenbergId)); editFilters({query:String(item.gutenbergId),mode:"standard",author:"",topic:"",lang:"all"}) }}>
+              <span className="block truncate">{item.title}</span><span className="block truncate text-xs text-zinc-300">{item.author} · #{item.gutenbergId}</span>
+            </button>
+            <button className={button} aria-label={label("Quitar ","Remove ")+item.title} onClick={() => {pinEdition(accountStorage,item,false);setShelf(editionShelf(accountStorage))}}><X size={16}/></button>
+          </div>)}
+        </details>}
 
         <div className="my-4 flex min-h-5 items-center justify-between gap-2 text-xs text-zinc-400" role="status" aria-live="polite">
           <span>{catalog.isFetching ? t("searching") : catalog.data && !catalog.isError && !filters.author ? copy.results.replace("{n}", catalog.data.count.toLocaleString(settings.language)) : ""}</span>
@@ -250,6 +282,10 @@ function GutenbergExplorer({ onClose, initialQuery, initialAuthor }: { onClose: 
           {typeof catalog.data.fetchedAt === "number" && <time dateTime={new Date(catalog.data.fetchedAt).toISOString()} className="mt-2 block text-xs text-zinc-400">{new Date(catalog.data.fetchedAt).toLocaleString(settings.language)}</time>}
           <button disabled={catalog.isFetching} onClick={() => void catalog.refetch()} className={button + " mt-3"}>{copy.retry}</button>
         </div>}
+        {!catalog.isError && catalog.data?.catalogSource === "official-csv" && <p role="status" className="mb-4 rounded-xl border border-amber-100/20 p-3 text-sm text-zinc-300">
+          {label("Catálogo oficial por número de edición. El total incluye fichas por verificar. Solo se muestran las verificadas.", "Official catalog ordered by edition number. The count includes unchecked entries. Only verified records appear.")}
+          {catalog.data.verificationIncomplete && label(" Algunas fichas no respondieron.", " Some records were unavailable.")}
+        </p>}
         {catalog.isPending && !catalog.isError && <div aria-hidden="true" className={"space-y-3 " + (settings.reduceMotion ? "" : "motion-safe:animate-pulse")}>{[1, 2, 3].map(i => <div key={i} className="h-32 rounded-2xl border border-white/5 bg-white/[.035]" />)}</div>}
         {!catalog.isError && catalog.data?.results.length === 0 && <div className="rounded-2xl border border-dashed border-amber-100/20 px-5 py-8 text-center"><BookOpen className="mx-auto mb-3 h-6 w-6 text-amber-200/50" /><p className="text-sm text-zinc-300">{catalog.data.nextPage || catalog.data.previousPage ? copy.emptyPage : copy.empty}</p>
           {filters.lang !== "all" && <button className={button + " mt-4"} onClick={() => editFilters({ lang: "all" })}>{copy.tryAll}</button>}</div>}
@@ -292,9 +328,13 @@ function GutenbergExplorer({ onClose, initialQuery, initialAuthor }: { onClose: 
               className="flex min-h-11 w-full items-center gap-2 rounded-lg text-start text-sm text-amber-100 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-amber-200"
             ><span className="min-w-0 break-words">{name}</span><Search className="h-3.5 w-3.5 shrink-0" /></button>)}</div>
               : <p className="mt-2 text-sm text-zinc-400">{selected.author}</p>}
+            {isAdmin && sourceAuthors.map(name => <button key={"manage-"+name} type="button" className={button+" mt-1 w-full"} onClick={() => { onClose(); navigate("/author/classic/"+encodeURIComponent(name)) }}>{label("Administrar perfil de ","Manage profile for ")}{name}</button>)}
+            {!!selected.textBytes && selected.textBytes >= 600000 && <p className="mt-3 text-sm text-emerald-200">{label("Texto completo","Full text")} · {(selected.textBytes / 1e6).toFixed(2)} MB</p>}
             {selected.translators.length > 0 && <p className="mt-2 text-xs text-zinc-400">{copy.translators}: {selected.translators.join(" · ")}</p>}
             <a href={selected.sourceUrl} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-1 text-xs text-amber-100/75 underline underline-offset-4">Gutenberg #{selected.gutenbergId}<ExternalLink className="h-3 w-3" /></a>
           </div></div>
+          <button data-testid="gb-pin" type="button" className={button+" w-full aria-pressed:border-amber-200/70"} aria-pressed={pinned} onClick={togglePin}>
+            {pinned ? label("Quitar de pendientes","Remove from saved") : label("Guardar para revisar en Tu Pulso","Save for later in Your Pulse")}</button>
           <div className="grid grid-cols-3 gap-2 rounded-2xl border border-white/10 bg-white/[.025] p-3 text-center">
             {[[selected.chapterCount, t("chapters")], [selected.wordCount.toLocaleString(settings.language), copy.words], [selected.readingMinutes, copy.minutes]].map(([number, label]) => <div key={label} className="min-w-0"><p className="font-display text-lg text-amber-50">{number}</p><p className="mt-1 text-xs leading-tight text-zinc-400">{label}</p></div>)}
           </div>
@@ -302,10 +342,20 @@ function GutenbergExplorer({ onClose, initialQuery, initialAuthor }: { onClose: 
           <p className="text-xs leading-relaxed text-zinc-400">{copy.original}</p>
           <section className="rounded-2xl border border-amber-100/15 bg-amber-50/[.025] p-4">
             <h4 className="mb-3 font-display text-lg text-amber-50">{copy.sample}</h4>
+            {selected.chapters.length > 1 && <div className="mb-3">
+              <input type="search" data-testid="gb-chapter-search" aria-label={label("Buscar capítulo","Find chapter")} value={sampleQuery} onChange={event=>setSampleQuery(event.target.value)} className={field} placeholder={label("Título o número de capítulo","Chapter title or number")} />
+              {matches && <div className="max-h-44 overflow-y-auto" aria-live="polite">
+                {!matches.length && <p className="py-2 text-sm">{label("Sin coincidencias","No matches")}</p>}
+                {matches.map(item=><button type="button" key={item.i} className="block min-h-11 w-full border-b border-white/10 text-start text-sm text-amber-100" onClick={()=>{setChapter(item.i);setSampleQuery("")}}>{item.i+1}. {item.title}</button>)}
+              </div>}
+            </div>}
             <label className="block space-y-2 text-xs text-zinc-400">{t("chapters")}<select aria-label={t("chapters")} className={field} value={chapter} onChange={event => setChapter(Number(event.target.value))}>
               {selected.chapters.map((item, i) => <option key={i} value={i} className="bg-zinc-900">{i + 1}. {item.title.slice(0, 150)}</option>)}
             </select></label>
-            <div dir="auto" data-testid="gutenberg-sample" className="mt-4 max-h-80 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-black/20 p-4 font-serif text-base leading-8 text-[#d5d0c5]">{currentChapter?.content.slice(0, GUTENBERG_SAMPLE_LENGTH)}</div>
+            <div key={chapter} dir="auto" data-testid="gutenberg-sample" className="mt-4 max-h-80 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-black/20 p-4 font-serif text-base leading-8 text-[#d5d0c5]">{currentChapter?.content.slice(0, GUTENBERG_SAMPLE_LENGTH)}</div>
+            {selected.chapters.length>1 && <div className="mt-2 flex flex-wrap gap-2">
+              <button className={button+" flex-1"} disabled={!chapter} onClick={()=>setChapter(chapter-1)}>{t("prevChapter")}</button>
+              <button className={button+" flex-1"} disabled={chapter===selected.chapters.length-1} onClick={()=>setChapter(chapter+1)}>{t("nextChapter")}</button></div>}
             <p className="mt-3 text-xs leading-relaxed text-zinc-400">{copy.sampleHint}</p>
           </section>
           <p className="text-xs leading-relaxed text-zinc-400">{selected.chapterStrategy === "full-text" ? copy.full : copy.detected}</p>
@@ -316,6 +366,10 @@ function GutenbergExplorer({ onClose, initialQuery, initialAuthor }: { onClose: 
           </div></details>}
           <p className="text-xs leading-relaxed text-zinc-400">{t("gutenbergRightsNotice")}</p>
           <p className="text-xs leading-relaxed text-zinc-400">{isAdmin ? copy.draftNotice : copy.reviewNotice}</p>
+          {canManageCatalog && !isAdmin && <div className="rounded-xl border border-amber-100/20 bg-amber-100/5 p-3 text-xs text-zinc-300">
+            <p>{t("adminModeSub")}</p>
+            <button type="button" className={button + " mt-2 w-full"} onClick={() => updateSetting("adminMode", true)}>{t("adminModeLabel")}</button>
+          </div>}
           {saveError && <div className="space-y-3 rounded-xl border border-amber-200/20 p-3 text-sm text-amber-100">
             <p role="alert">{saveError.message}</p>
             {existingImport && <button className={button} onClick={() => openExisting(existingImport.id, existingImport.status)}>{copy.existing}</button>}

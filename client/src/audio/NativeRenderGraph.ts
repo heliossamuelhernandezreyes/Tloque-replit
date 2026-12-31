@@ -1,6 +1,6 @@
 import type { LinearScoreTrackV2 } from "@shared/tloque-score-v2"
 import { createAcousticStage, type AcousticStage } from "./ScoreAcousticStage"
-import { createSampledMixMaster, type SampledMixMasterChain } from "./ScoreMixMaster"
+import { SAMPLED_MIX_MASTER_PROFILE, createSampledMixMaster, type SampledMixMasterChain } from "./ScoreMixMaster"
 import { orchestralStageIntentForTrack } from "./OrchestralInterpreter"
 
 export interface NativeRenderTrackControl {
@@ -38,15 +38,35 @@ export function createNativeRenderGraph(
   context: BaseAudioContext,
   trackById: ReadonlyMap<string, LinearScoreTrackV2>,
   destination?: AudioNode,
+  liveReading = false,
 ): NativeRenderGraph {
-  const mix = createSampledMixMaster(context, 1)
-  const stage = createAcousticStage(context, mix.input)
+  const mix = liveReading ? createSampledMixMaster(context, 1, {
+    ...SAMPLED_MIX_MASTER_PROFILE, roomMix: .95, roomPredelaySeconds: .022, roomLowpassHz: 5900,
+  }) : createSampledMixMaster(context, 1)
+  // Music Brain writes low-velocity, low-gain beds. Apply headroom calibration
+  // ahead of the shared room/compressor/limiter, never after the master.
+  const trim = liveReading ? context.createGain() : null
+  if (trim) { trim.gain.value = 14; trim.connect(mix.input) }
+  const stage = trim ? createAcousticStage(context, trim) : createAcousticStage(context, mix.input)
   const trackGain = new Map<string, GainNode>()
   const trackTone = new Map<string, BiquadFilterNode>()
   const trackNodes: AudioNode[] = []
   const automation = new Map<AudioParam, { from: number; target: number; start: number; end: number; exponential: boolean }>()
 
-  if (destination) mix.output.connect(destination)
+  let output = mix.output
+  if (liveReading) {
+    // Keep transients within the sum budget of two equal-power decks. Preserve
+    // unity slope below the knee, including all soft passages and decay tails.
+    const guard = context.createWaveShaper()
+    guard.curve = Float32Array.from({ length: 4097 }, (_, i) => {
+      const x = i / 2048 - 1
+      return Math.abs(x) <= 0.5 ? x : Math.sign(x) * (0.5 + 0.24 * Math.tanh((Math.abs(x) - 0.5) / 0.24))
+    })
+    output = context.createGain()
+    mix.output.connect(guard); guard.connect(output)
+    trackNodes.push(guard, output)
+  }
+  if (destination) output.connect(destination)
 
   function createTrackPath(trackId: string, gainValue: number, brightness: number, pan: number) {
     const existing = trackGain.get(trackId)
@@ -59,7 +79,17 @@ export function createNativeRenderGraph(
       pan,
       semanticTrack ? orchestralStageIntentForTrack(semanticTrack) : undefined,
     )
-    gain.connect(tone); tone.connect(stageInput)
+    gain.connect(tone)
+    if (liveReading && semanticTrack) {
+      // Sustained reeds and organs have a much higher average level than a
+      // struck note. Calibrate separately from authored expression automation.
+      const instrument = semanticTrack.instrument
+      const balance = context.createGain()
+      balance.gain.value = /^(woodwinds\.|brass\.)/.test(instrument) ? 0.37
+        : instrument.startsWith("keys.pipe-organ") ? 0.5
+        : instrument.startsWith("strings.") && instrument !== "strings.harp" ? 0.76 : 1
+      tone.connect(balance); balance.connect(stageInput); trackNodes.push(balance)
+    } else tone.connect(stageInput)
     trackNodes.push(gain, tone)
     trackGain.set(trackId, gain); trackTone.set(trackId, tone)
     return gain
@@ -104,12 +134,13 @@ export function createNativeRenderGraph(
     stage,
     trackGain,
     trackTone,
-    output: mix.output,
+    output,
     createTrackPath,
     scheduleTrackControl,
     disconnect() {
       for (const node of trackNodes) node.disconnect()
       stage.disconnect()
+      trim?.disconnect()
       mix.disconnect()
     },
   }

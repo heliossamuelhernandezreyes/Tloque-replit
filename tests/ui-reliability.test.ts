@@ -28,7 +28,7 @@ test("checkout success requires a paid, delivered order and handles reversals", 
   assert.equal(purchaseState({ status: "failed" }), "failed")
 })
 test("visual fixtures and checkout share all approved offers", () => {
-  assert.deepEqual(TINTA_PACKS.map(p => [p.tinta * 20, p.cents]), [[100, 2000], [200, 3000], [400, 5500], [1000, 12000], [2000, 22000]])
-  assert.deepEqual(DEFAULT_PRICES.sale, { cents: 3000, currency: "mxn", tinta: 12 })
-  assert.equal(DEFAULT_PRICES.support.cents, 3500)
+  assert.deepEqual(TINTA_PACKS.map(p => [p.tinta * 20, p.cents]), [[200, 2000], [300, 3000], [400, 4000], [1000, 10000], [2000, 20000]])
+  assert.deepEqual(DEFAULT_PRICES.sale, { cents: 2000, currency: "mxn", tinta: 10 })
+  assert.equal(DEFAULT_PRICES.support.cents, 2000)
 })

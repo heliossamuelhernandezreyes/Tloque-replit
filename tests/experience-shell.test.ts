@@ -1,6 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import {
+  bootDelays,
   FIRST_BOOT_MIN_MS,
   RETURNING_BOOT_MIN_MS,
   minimumBootDuration,
@@ -49,4 +50,14 @@ test("la carga inicial es deliberada y las siguientes son breves", () => {
   assert.equal(minimumBootDuration(true), RETURNING_BOOT_MIN_MS)
   assert.ok(FIRST_BOOT_MIN_MS > RETURNING_BOOT_MIN_MS)
   assert.ok(RETURNING_BOOT_MIN_MS >= 0)
+})
+
+test("el lector, el movimiento reducido y las sesiones ya iniciadas no esperan la portada", () => {
+  const immediate = { wait: 0, exit: 0 }
+  assert.deepEqual(bootDelays(0, false, false, "/read/42/1"), immediate)
+  assert.deepEqual(bootDelays(100, false, true, "/"), immediate)
+  assert.deepEqual(bootDelays(0, true, false, "/"), immediate)
+  assert.deepEqual(bootDelays(5000, false, false, "/"), immediate)
+  const first = bootDelays(0, false, false, "/")
+  assert.ok(first.wait + first.exit <= 500)
 })

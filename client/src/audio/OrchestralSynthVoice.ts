@@ -1,3 +1,4 @@
+import { resonantStringModes } from "@shared/resonant-strings"
 import type { LinearScoreControlV2, LinearScoreTrackV2 } from "@shared/tloque-score-v2"
 import type { IntelligentPerformanceGesture } from "@shared/intelligent-performance"
 import type { OrchestraConductorGesture } from "@shared/orchestra-conductor"
@@ -31,6 +32,7 @@ const reservations = new WeakMap<BaseAudioContext, { start: number; end: number;
  * Offline plans are chronological. Realtime recovery can arrive after a later
  * look-ahead task: retain all not-yet-ended reservations against the live clock. */
 export function reserveOrchestralSynthSources(context: BaseAudioContext, start: number, end: number, cost: number) {
+  if (cost > ORCHESTRAL_SYNTH_MAX_SOURCES || cost <= 0) return false
   const offline = typeof (context as OfflineAudioContext).startRendering === "function"
   const discardBefore = offline ? start : context.currentTime
   const previous = (reservations.get(context) ?? []).filter(item => item.end > discardBefore)
@@ -62,6 +64,7 @@ function waveFor(context: BaseAudioContext, instrument: string, midi: number, br
  * recovery. Family spectra, modal decays, delayed vibrato, bow/breath transients,
  * section decorrelation and the native concert stage are identical in WAV/live. */
 export function scheduleOrchestralSynthVoice(context: BaseAudioContext, destination: AudioNode, startAt: number, event: OrchestralSynthEvent, track: LinearScoreTrackV2, level = 1, controls: readonly LinearScoreControlV2[] = []) {
+  if (!(level > 0) || !(event.velocity > 0) || !Number.isFinite(level + event.velocity)) return 0
   const articulation = event.articulation ?? "normal"
   if (isBowedOrchestralString(track.instrument) && !["pizzicato", "harmonic"].includes(articulation)) {
     let accepted = 0
@@ -82,15 +85,18 @@ export function scheduleOrchestralSynthVoice(context: BaseAudioContext, destinat
   let scheduled = 0
   for (const midi of event.notes) {
     const profile = orchestralTimbreFor(track.instrument, midi)
+    const frequency = track.instrument === "percussion.orchestral-kit" ? (midi === 36 ? 58 : midi < 42 ? 180 : 520) : midiNoteToFrequency(midi) * (articulation === "harmonic" ? 2 : 1)
+    const resonator = resonantStringModes(track.instrument, midi, event.velocity, articulation === "pizzicato", frequency, context.sampleRate)
+    if (resonator && !resonator.modes.length) continue
     const plucked = profile.decay > 0 || articulation === "pizzicato"
     const connectedLegato = !plucked && event.legatoFromPrevious === true && event.transitionFromMidi !== undefined
     const gesture = event.performanceGesture
     const conductor = event.conductorGesture
-    const attack = Math.min(duration * 0.25, Math.max(0.004,
-      (connectedLegato ? Math.min(0.014, profile.attack * 0.18) : articulation === "legato" ? profile.attack * 0.45 : Math.min(track.attack, profile.attack))
+    const attack = Math.min(duration * 0.25, Math.max(0.002,
+      (resonator?.attack ?? (connectedLegato ? Math.min(0.014, profile.attack * 0.18) : articulation === "legato" ? profile.attack * 0.45 : Math.min(track.attack, profile.attack)))
       * (gesture?.attackTimeScale ?? 1) * (conductor?.attackCohesionScale ?? 1)))
     const release = Math.min(2.5, Math.max(0.025,
-      Math.max(profile.release, Math.min(track.release, plucked ? 1.8 : 0.65))
+      (resonator?.release ?? Math.max(profile.release, Math.min(track.release, plucked ? 1.8 : 0.65)))
       * (gesture?.releaseTimeScale ?? 1) * (conductor?.releaseCohesionScale ?? 1)))
     const end = begins + duration + release
     const identity = `${track.id}:${track.instrument}:${event.timeSeconds}:${midi}`
@@ -105,8 +111,7 @@ export function scheduleOrchestralSynthVoice(context: BaseAudioContext, destinat
       ),
       conductor,
     )
-    const frequency = track.instrument === "percussion.orchestral-kit" ? (midi === 36 ? 58 : midi < 42 ? 180 : 520) : midiNoteToFrequency(midi) * (articulation === "harmonic" ? 2 : 1)
-    const ratios = profile.modalRatios?.filter(ratio => frequency * ratio < context.sampleRate * 0.44)
+    const ratios = resonator?.modes.map(mode => mode.ratio) ?? profile.modalRatios?.filter(ratio => frequency * ratio < context.sampleRate * 0.44)
     const sourceCount = ratios?.length ?? profile.ensemble
     if (!reserveOrchestralSynthSources(context, begins, end + 0.025, sourceCount + (profile.noise > 0 ? 1 : 0))) continue
     const nodes: AudioNode[] = []
@@ -116,11 +121,13 @@ export function scheduleOrchestralSynthVoice(context: BaseAudioContext, destinat
     envelope.gain.setValueAtTime(0, begins)
     envelope.gain.linearRampToValueAtTime(amplitude, begins + attack)
     const decay = plucked ? (profile.decay || 3.5) : 0
-    const sustain = decay
+    // Modal instruments carry their own two-stage decay, independent of note length.
+    const sustain = resonator ? amplitude : decay
       ? Math.max(0.001, amplitude * Math.exp(-duration * decay))
       : amplitude * Math.max(0.62, Math.min(0.98, 0.88 * (gesture?.releaseEffort ?? 1)))
     envelope.gain.exponentialRampToValueAtTime(Math.max(0.00001, sustain), begins + duration)
     envelope.gain.exponentialRampToValueAtTime(0.00001, end)
+    envelope.gain.linearRampToValueAtTime(0, end + 0.005)
     const phrasing = context.createGain()
     if (expression.swell || expression.interpretation || articulation === "tremolo") {
       const curve = orchestralExpressionCurve(expression, duration, "gain")
@@ -137,10 +144,16 @@ export function scheduleOrchestralSynthVoice(context: BaseAudioContext, destinat
     envelope.connect(phrasing); phrasing.connect(tone); tone.connect(destination)
     nodes.push(envelope, phrasing, tone)
     let remaining = sourceCount + (profile.noise > 0 ? 1 : 0)
-    const cleanup = (source: AudioScheduledSourceNode) => source.addEventListener("ended", () => {
-      source.disconnect()
-      if (--remaining === 0) for (const node of nodes) node.disconnect()
-    }, { once: true })
+    // Offline rendering runs ahead of the JS event queue. Disconnecting a short
+    // hammer transient from an ended callback can change summation mid-render.
+    const offline = typeof (context as OfflineAudioContext).startRendering === "function"
+    const cleanup = (source: AudioScheduledSourceNode) => {
+      if (offline) return
+      source.addEventListener("ended", () => {
+        source.disconnect()
+        if (--remaining === 0) for (const node of nodes) node.disconnect()
+      }, { once: true })
+    }
     for (let member = 0; member < sourceCount; member++) {
       const oscillator = context.createOscillator()
       const memberGain = context.createGain()
@@ -150,9 +163,20 @@ export function scheduleOrchestralSynthVoice(context: BaseAudioContext, destinat
         const curve = orchestralExpressionCurve({ ...expression, vibratoCents: 0 }, duration, "detune")
         for (let i = 0; i < curve.length; i++) curve[i] = nativeControlValueAt(controls, "pitchBend", event.timeSeconds + duration * i / (curve.length - 1), 0) * 100
         oscillator.detune.setValueCurveAtTime(curve, begins, duration)
-        const weight = 1 / (member + 1) ** 1.65
-        memberGain.gain.setValueAtTime(weight * 0.62, begins)
-        memberGain.gain.exponentialRampToValueAtTime(0.00001, begins + Math.max(0.03, (duration + release) / (1 + member * 0.65)))
+        if (resonator) {
+          const { weight, loss, body } = resonator.modes[member]
+          const elapsed = Math.min(resonator.bodyTime, duration + release)
+          const first = Math.max(1e-8, weight * body * Math.exp(-loss * elapsed))
+          memberGain.gain.setValueAtTime(Math.max(1e-8, weight), begins)
+          memberGain.gain.exponentialRampToValueAtTime(first, begins + elapsed)
+          if (elapsed < duration + release) {
+            memberGain.gain.exponentialRampToValueAtTime(Math.max(1e-8, weight * body * Math.exp(-loss * (duration + release))), end)
+          }
+        } else {
+          const weight = 1 / (member + 1) ** 1.65
+          memberGain.gain.setValueAtTime(weight * 0.62, begins)
+          memberGain.gain.exponentialRampToValueAtTime(0.00001, begins + Math.max(0.03, (duration + release) / (1 + member * 0.65)))
+        }
       } else {
         const waveBrightness = Math.max(track.brightness, ...dynamics.brightness)
         oscillator.setPeriodicWave(waveFor(context, track.instrument, midi, waveBrightness))
@@ -179,26 +203,27 @@ export function scheduleOrchestralSynthVoice(context: BaseAudioContext, destinat
         memberGain.gain.value = 1 / Math.sqrt(sourceCount)
       }
       oscillator.connect(memberGain)
-      if (sourceCount > 1 && !ratios && typeof context.createStereoPanner === "function") {
-        const pan = context.createStereoPanner(); pan.pan.value = (member - (sourceCount - 1) / 2) * 0.16
+      const spread = resonator?.modes[member].pan ?? (!ratios ? (member - (sourceCount - 1) / 2) * 0.16 : 0)
+      if (spread && typeof context.createStereoPanner === "function") {
+        const pan = context.createStereoPanner(); pan.pan.value = spread
         memberGain.connect(pan); pan.connect(envelope); nodes.push(pan)
       } else memberGain.connect(envelope)
       nodes.push(memberGain); cleanup(oscillator)
       const memberDelay = ratios ? 0 : orchestraSectionMemberDelay(member, sourceCount, conductor?.sectionSpreadSeconds ?? 0)
-      oscillator.start(Math.max(context.currentTime, begins + memberDelay)); oscillator.stop(end)
+      oscillator.start(Math.max(context.currentTime, begins + memberDelay)); oscillator.stop(end + 0.005)
     }
     if (profile.noise > 0) {
       const noise = context.createBufferSource()
       const buffer = sharedDeterministicNoiseBuffer(context, "orchestral-excitation", 2, 0.35)
       noise.buffer = buffer; noise.loop = true
-      const filter = context.createBiquadFilter(); filter.type = "bandpass"; filter.frequency.value = Math.min(context.sampleRate * 0.4, profile.formantHz * 1.4); filter.Q.value = 0.65
+      const filter = context.createBiquadFilter(); filter.type = "bandpass"; filter.frequency.value = Math.min(context.sampleRate * 0.4, resonator?.noiseHz ?? profile.formantHz * 1.4); filter.Q.value = 0.65
       const noiseGain = context.createGain()
       const excitation = (connectedLegato ? 0.28 : 1) * (gesture?.onsetEffort ?? 1)
-      noiseGain.gain.setValueAtTime(profile.noise * excitation * (0.8 + 0.2 * orchestralIdentityUnit(identity)), begins)
-      noiseGain.gain.exponentialRampToValueAtTime(Math.max(0.00001, profile.noise * (plucked ? 0.005 : 0.18)), begins + Math.min(duration, 0.22))
+      noiseGain.gain.setValueAtTime((resonator?.noiseLevel ?? profile.noise) * excitation * (0.8 + 0.2 * orchestralIdentityUnit(identity)), begins)
+      noiseGain.gain.exponentialRampToValueAtTime(Math.max(0.00001, profile.noise * (plucked ? 0.005 : 0.18)), begins + Math.min(duration, resonator?.noiseTime ?? 0.22))
       noise.connect(filter); filter.connect(noiseGain); noiseGain.connect(envelope)
       nodes.push(filter, noiseGain); cleanup(noise)
-      noise.start(begins, deterministicNoiseOffset(identity, buffer.duration)); noise.stop(end)
+      noise.start(begins, deterministicNoiseOffset(identity, buffer.duration)); noise.stop(resonator ? Math.min(end, begins + resonator.noiseTime + 0.01) : end)
     }
     scheduled++
   }
