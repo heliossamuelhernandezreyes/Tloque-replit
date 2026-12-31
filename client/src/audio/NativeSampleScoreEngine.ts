@@ -1,3 +1,4 @@
+import { scheduleReadingVoice } from "./ReadingEnsemble"
 import { linearScoreRecipeFor } from "@shared/audio"
 import { ORCHESTRAL_SYNTH_MODULE_ID } from "@shared/orchestral-synthesis"
 import { nativePhysicalModelByModuleId } from "@shared/native-acoustic-source"
@@ -47,11 +48,23 @@ function stableHash(value: string) {
   return hash >>> 0
 }
 
+// Re-orchestrate at the loop boundary, never by punching holes in a line.
+// Harmony carries the return while the other parts take turns resting.
+export function readingCycleGain(role: string, cycle: number) {
+  switch (cycle % 5) {
+    case 1: return role === "melody" ? 0 : .91
+    case 2: return role === "pulse" ? 0 : .86
+    case 3: return role === "melody" ? .77 : .84
+    case 4: return role === "melody" ? 0 : .73
+    default: return 1
+  }
+}
+
 function dwellGain(cue: MusicCue, role: string, cycleOffset: number, cycleSeconds: number, eventKey: string) {
   if (!cue.adaptiveDwell || cycleSeconds <= 0) return 1
   const elapsedCycles = Math.max(0, Math.floor((cycleOffset + 0.001) / cycleSeconds))
-  // Give long reading sessions room to breathe, then bring the theme back.
-  const cycle = cue.liveReading ? elapsedCycles % 5 : elapsedCycles
+  if (cue.liveReading) return readingCycleGain(role, elapsedCycles)
+  const cycle = elapsedCycles
   if (cycle === 0) return 1
   const keep = (stride: number) => stableHash(`${eventKey}:${cycle}`) % stride === 0
   if (cycle === 1) return role === "pulse" ? (keep(2) ? 0.94 : 0) : 0.94
@@ -158,7 +171,7 @@ export class NativeSampleScoreEngine {
         graph.createTrackPath(track.id, track.gain * timbre.level * scoreTrackExpression(track), track.brightness, track.pan)
       }
 
-      if (!orchestralSynthesis || recipe.plan.tracks.some(track => isBowedOrchestralString(track.instrument))) await prepareOrchestralStringDsp(context)
+      if (!orchestralSynthesis || (!cue.liveReading && recipe.plan.tracks.some(track => isBowedOrchestralString(track.instrument)))) await prepareOrchestralStringDsp(context)
       if (playToken !== this.playToken) { void context.close(); return 0 }
 
       if (context.state === "running") await context.suspend()
@@ -372,7 +385,7 @@ export class NativeSampleScoreEngine {
           }, startAt + cycleOffset),
         })
       }
-      const orchestralUnits = cue.adaptiveDwell && !cue.liveReading
+      const orchestralUnits = cue.adaptiveDwell || cue.liveReading
         ? buildOrchestralSynthPlan(recipe, fallbackTrackIds, universalPerformance).map(event => ({ kind: "event" as const, timeSeconds: event.timeSeconds, event }))
         : buildOrchestralSynthRenderUnits(recipe, fallbackTrackIds, universalPerformance)
       for (const unit of orchestralUnits) {
@@ -385,7 +398,9 @@ export class NativeSampleScoreEngine {
           run: (cycleOffset = 0) => {
             const scale = dwellGain(cue, track.role, cycleOffset, recipe.plan.totalSeconds, `${event.trackId}:${event.timeSeconds}`)
             if (scale <= 0) return
-            const count = unit.kind === "string-phrase"
+            const count = cue.liveReading && orchestralSynthesis
+              ? scheduleReadingVoice(context, destination, startAt + cycleOffset, { ...event, velocity: event.velocity * scale }, track, controls)
+              : unit.kind === "string-phrase"
               ? scheduleOrchestralStringPhrase(
                   context,
                   destination,

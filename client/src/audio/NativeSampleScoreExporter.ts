@@ -1,3 +1,4 @@
+import { scheduleReadingVoice } from "./ReadingEnsemble"
 import { linearScoreRecipeFor } from "@shared/audio"
 import { ORCHESTRAL_SYNTH_MODULE_ID } from "@shared/orchestral-synthesis"
 import { hybridSourceMasterApproved } from "@shared/native-hybrid-approval-registry"
@@ -18,7 +19,7 @@ import { encodeAudioBufferToWav, type ScoreExportOptions, type ScoreExportQualit
 import { schedulePhysicalReedVoice } from "./PhysicalReedModel"
 import { scheduleFallbackSynthVoice } from "./FallbackScoreSynth"
 import { reserveOrchestralSynthSources, scheduleOrchestralSynthVoice } from "./OrchestralSynthVoice"
-import { buildOrchestralSynthRenderUnits } from "./OrchestralSynthPlan"
+import { buildOrchestralSynthPlan, buildOrchestralSynthRenderUnits } from "./OrchestralSynthPlan"
 import { isBowedOrchestralString, prepareOrchestralStringDsp, scheduleOrchestralStringPhrase } from "./OrchestralStringVoice"
 import { buildPerformedRecipeV2 } from "./PerformanceEngine"
 import { scoreTrackExpression, scoreTrackTimbre } from "./ScoreAudioMath"
@@ -216,7 +217,7 @@ export async function renderTloqueScoreWithNativeSamplePackToWav(
 
   options.onProgress?.(0.20)
   const context = new OfflineAudioContext(2, totalFrames, profile.sampleRate)
-  if (!orchestralSynthesis || recipe.plan.tracks.some(track => isBowedOrchestralString(track.instrument))) await prepareOrchestralStringDsp(context)
+  if (!orchestralSynthesis || (!options.liveReading && recipe.plan.tracks.some(track => isBowedOrchestralString(track.instrument)))) await prepareOrchestralStringDsp(context)
   const index = buildNativeRecipeIndex(recipe)
   const gestureByEventIndex = new Map(universalPerformance.events.map(decision => [decision.eventIndex, decision.gesture] as const))
   const conductorByEventIndex = new Map(universalPerformance.events.map(decision => [decision.eventIndex, decision.conductor] as const))
@@ -290,12 +291,18 @@ export async function renderTloqueScoreWithNativeSamplePackToWav(
     }
   }
 
-  for (const unit of buildOrchestralSynthRenderUnits(recipe, fallbackTrackIds, universalPerformance)) {
+  const reading = orchestralSynthesis && options.liveReading
+  const units = reading
+    ? buildOrchestralSynthPlan(recipe, fallbackTrackIds, universalPerformance).map(event => ({ kind: "event" as const, event }))
+    : buildOrchestralSynthRenderUnits(recipe, fallbackTrackIds, universalPerformance)
+  for (const unit of units) {
     const event = unit.kind === "event" ? unit.event : unit.events[0]
     const track = index.trackById.get(event.trackId), destination = graph.trackGain.get(event.trackId)
     if (!track || !destination) continue
     const controls = index.controlsByTrack.get(track.id) ?? []
-    const count = unit.kind === "string-phrase"
+    const count = reading
+      ? scheduleReadingVoice(context, destination, 0, event, track, controls)
+      : unit.kind === "string-phrase"
       ? scheduleOrchestralStringPhrase(
           context,
           destination,

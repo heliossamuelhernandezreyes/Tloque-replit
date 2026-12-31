@@ -1,6 +1,6 @@
 import type { LinearScoreTrackV2 } from "@shared/tloque-score-v2"
 import { createAcousticStage, type AcousticStage } from "./ScoreAcousticStage"
-import { createSampledMixMaster, type SampledMixMasterChain } from "./ScoreMixMaster"
+import { SAMPLED_MIX_MASTER_PROFILE, createSampledMixMaster, type SampledMixMasterChain } from "./ScoreMixMaster"
 import { orchestralStageIntentForTrack } from "./OrchestralInterpreter"
 
 export interface NativeRenderTrackControl {
@@ -40,7 +40,9 @@ export function createNativeRenderGraph(
   destination?: AudioNode,
   liveReading = false,
 ): NativeRenderGraph {
-  const mix = createSampledMixMaster(context, 1)
+  const mix = liveReading ? createSampledMixMaster(context, 1, {
+    ...SAMPLED_MIX_MASTER_PROFILE, roomMix: .95, roomPredelaySeconds: .022, roomLowpassHz: 5900,
+  }) : createSampledMixMaster(context, 1)
   // Music Brain writes low-velocity, low-gain beds. Apply headroom calibration
   // ahead of the shared room/compressor/limiter, never after the master.
   const trim = liveReading ? context.createGain() : null

@@ -54,7 +54,7 @@ export class LiveReadingRenderer {
       && score.chapterIndex === reading.chapterIndex
       ? score : null
     if (!this.current || this.current.key !== key || this.current.authored !== authored) {
-      this.current = { key, authored, render: createLiveRegionRenderer(authored ?? localReadingScore(reading)) }
+      this.current = { key, authored, render: createLiveRegionRenderer(authored ?? localReadingScore(reading), !authored) }
     }
     return this.current.render(reading.palette, regionId)
   }

@@ -8,7 +8,8 @@ import { resonantStringModes } from "../shared/resonant-strings"
 import { reserveOrchestralSynthSources } from "../client/src/audio/OrchestralSynthVoice"
 import { buildOrchestralSynthRenderUnits } from "../client/src/audio/OrchestralSynthPlan"
 import { buildPerformedRecipeV2 } from "../client/src/audio/PerformanceEngine"
-import { scheduleDeckFade } from "../client/src/audio/NativeSampleScoreEngine"
+import { arrangeReadingPhrase, READING_PHRASE_RULES } from "../shared/reading-phrases"
+import { readingCycleGain, scheduleDeckFade } from "../client/src/audio/NativeSampleScoreEngine"
 
 const reading: LiveReading = { bookId: "123", chapterIndex: 1, revision: 1, palette: "scene" }
 
@@ -52,7 +53,7 @@ test("la interpretación local preserva el ritmo, usa solo el sintetizador y res
   assert.equal(renderer.render({ ...reading, bookId: "321" }, score, "pausa").regionId, "book-theme")
   assert.equal(renderer.render({ ...reading, chapterIndex: 2 }, score, "pausa").regionId, "book-theme")
   assert.equal(renderer.render(reading, null).regionId, "book-theme")
-  assert.equal(LIVE_READING_VERSION, "tloque-live-reading-v1")
+  assert.equal(LIVE_READING_VERSION, "tloque-live-reading-v2")
 })
 
 test("el plan compartido en vivo y en WAV conserva los gestos del director", () => {
@@ -86,4 +87,60 @@ test("los dos fundidos conservan potencia incluso a mitad de la transición", ()
   assert.equal(curves[0][0], 0)
   assert.equal(curves[1][0], 1)
   assert.ok(curves[0].every((gain, index) => Math.abs(gain ** 2 + curves[1][index] ** 2 - 1) < 1e-6))
+})
+
+test("frase instrumental propia del libro, dentro del compás, reproducible y sin acordes en bloque", () => {
+  const renderer = new LiveReadingRenderer()
+  const openings = new Set<string>()
+  for (const bookId of ["123", "2", "7", "13", "33", "draft-ñ", "gutenberg:19"]) {
+    const entry = { ...reading, bookId }
+    const score = localReadingScore(entry)
+    const source = compileMusicBrainScore(score)
+    const first = arrangeReadingPhrase(score, source)
+    assert.deepEqual(first, arrangeReadingPhrase(score, compileMusicBrainScore(score)))
+    const region = first.plan.regions[0]
+    const notes = first.timeline.events.filter(event => event.kind === "note")
+    assert.equal(region.musicEndBeat - region.musicStartBeat, 32)
+    assert.equal(region.progressionDegrees.length, 8)
+    assert.ok(region.density <= .62 && region.maxPolyphony <= 6)
+    assert.ok(notes.length >= 32 && notes.length <= 64)
+    assert.ok(notes.every((note, i) => !i || notes[i - 1].beat <= note.beat))
+    assert.equal(notes.filter(note => note.beat === 0).length, 1)
+    for (const note of notes) {
+      assert.ok(note.midi >= 36 && note.midi <= 88 && note.velocity > 0 && note.velocity < .3)
+      assert.ok(note.beat >= region.musicStartBeat && note.durationBeats > 0
+        && note.beat + note.durationBeats <= region.musicEndBeat)
+      const active = notes.filter(n => n.beat <= note.beat && n.beat + n.durationBeats > note.beat)
+      assert.ok(active.length <= region.maxPolyphony)
+    }
+    const opening = (e: typeof first) => e.timeline.events.flatMap(n =>
+      n.kind === "note" && n.voice === "leitmotif" && n.beat < 4 ? [n.midi - score.rootMidi] : [])
+    openings.add(JSON.stringify(opening(first)))
+    const second = localReadingScore({ ...entry, chapterIndex: 2 })
+    const next = arrangeReadingPhrase(second, compileMusicBrainScore(second))
+    assert.deepEqual(opening(first), opening(next))
+    assert.notDeepEqual(first.timeline.events, next.timeline.events)
+    const scene = renderer.render(entry, null).recipe!
+    assert.ok(scene.source.includes(READING_PHRASE_RULES))
+    const directed = { ...entry, bookId: String(score.bookId) }
+    assert.ok(!renderer.render(directed, score).recipe!.source.includes(READING_PHRASE_RULES))
+    if (bookId !== directed.bookId) assert.deepEqual(renderer.render(entry, score).recipe, scene)
+    assert.equal(scene.plan.events.length, notes.length)
+    const reply = scene.plan.events.filter(event => event.trackId === "response")
+    assert.ok(reply.length && reply.every(event => event.bar >= 5 && event.bar <= 7))
+    assert.ok(scene.plan.events.some(event => event.trackId === "leitmotif" && event.bar === 8))
+    assert.ok(!scene.source.includes("pedal=down"))
+  }
+  assert.ok(openings.size >= 3)
+})
+
+test("las repeticiones descansan por voces completas y vuelve el tema", () => {
+  for (const role of ["harmony", "pulse", "melody"]) {
+    assert.equal(readingCycleGain(role, 0), 1)
+    assert.equal(readingCycleGain(role, 5), 1)
+  }
+  assert.equal(readingCycleGain("melody", 1), 0)
+  assert.equal(readingCycleGain("pulse", 2), 0)
+  assert.ok(readingCycleGain("melody", 2) > 0)
+  for (let i = 0; i < 100; i++) assert.ok(readingCycleGain("harmony", i) > .7)
 })

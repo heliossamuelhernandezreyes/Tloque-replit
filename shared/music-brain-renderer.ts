@@ -1,3 +1,4 @@
+import { arrangeReadingPhrase, READING_PHRASE_RULES } from "./reading-phrases"
 import { ORCHESTRAL_SYNTH_MODULE_ID } from "./orchestral-synthesis"
 import {
   MUSIC_BRAIN_CONTENT_MODE,
@@ -19,7 +20,7 @@ import {
 export const MUSIC_BRAIN_RENDERER_VERSION = "tloque-music-brain-renderer-v2" as const
 
 export type ReadingPalette = "scene" | "piano" | "strings" | "woodwinds"
-export const LIVE_READING_VERSION = "tloque-live-reading-v1" as const
+export const LIVE_READING_VERSION = "tloque-live-reading-v2" as const
 
 export interface MusicBrainRegionRenderV1 {
   rendererVersion: typeof MUSIC_BRAIN_RENDERER_VERSION
@@ -205,9 +206,10 @@ export function renderMusicBrainRegion(
 
 /** Keep the compiled timeline only for the life of this chapter. The renderer
  * accepts score data only, never prose or audio locations. */
-export function createLiveRegionRenderer(input: MusicBrainScoreV1) {
-  const compilation = compileMusicBrainScore(input)
-  return (palette: ReadingPalette, regionId?: string | null) => renderRegion(input, compilation, regionId, palette)
+export function createLiveRegionRenderer(input: MusicBrainScoreV1, undirected = false) {
+  const base = compileMusicBrainScore(input)
+  const compilation = undirected ? arrangeReadingPhrase(input, base) : base
+  return (palette: ReadingPalette, regionId?: string | null) => renderRegion(input, compilation, regionId, palette, undirected)
 }
 
 function renderRegion(
@@ -215,6 +217,7 @@ function renderRegion(
   compilation: ReturnType<typeof compileMusicBrainScore>,
   requestedRegionId?: string | null,
   palette?: ReadingPalette,
+  undirected = false,
 ): MusicBrainRegionRenderV1 {
   const region = compilation.plan.regions.find(candidate => candidate.regionId === requestedRegionId)
     ?? compilation.plan.regions[0]
@@ -239,6 +242,28 @@ function renderRegion(
       Object.assign(track, CHOICES.motion.felt_keys[0], { vibrato: 0 })
     }
   }
+  if (undirected) {
+    if (palette === "scene") {
+      Object.assign(tracks.foundation, CHOICES.foundation.warm_pad[1])
+      Object.assign(tracks.motion, CHOICES.motion.felt_keys[0])
+      Object.assign(tracks.leitmotif, CHOICES.motion.felt_keys[0])
+    }
+    if (palette === "woodwinds") {
+      Object.assign(tracks.motion, CHOICES.motif.felt_keys[0])
+      Object.assign(tracks.leitmotif, CHOICES.motif.soft_bell[1])
+    }
+    const winds = palette === "woodwinds"
+    Object.assign(tracks.foundation, { gain: winds ? .211 : .183, expression: .67, pan: -.13 })
+    Object.assign(tracks.motion, { gain: winds ? .222 : .17, expression: .63, pan: -.075 })
+    Object.assign(tracks.leitmotif, { gain: winds ? .204 : .154, expression: .66, pan: .11 })
+  }
+  // The piano leaves the second phrase to the violins and returns for the
+  // cadence. Assign an existing line instead of stacking a second melody.
+  const response: LinearScoreTrackV2 | null = undirected && palette === "scene" ? {
+    ...BASE_TRACKS.leitmotif, id: "response", gain: .176, pan: .16,
+  } : null
+  const ensemble = Object.values(tracks)
+  if (response) ensemble.push(response)
   const notes = notesForMusicBrainRegion(compilation.timeline, region.regionId)
   const grouped = new Map<string, MusicBrainNoteEventV1[]>()
   for (const note of notes) {
@@ -253,33 +278,35 @@ function renderRegion(
     const first = group[0]
     const relativeBeat = clamp(first.beat - region.startBeat, 0, region.durationBeats)
     const durationBeats = clamp(first.durationBeats, 0.03125, Math.max(0.03125, region.durationBeats - relativeBeat))
+    const bar = Math.floor(relativeBeat / beatsPerBar) + 1
+    const voice = response && first.voice === "leitmotif" && bar >= 5 && bar <= 7 ? response : tracks[first.voice]
     return {
-      trackId: tracks[first.voice].id,
-      bar: Math.floor(relativeBeat / beatsPerBar) + 1,
+      trackId: voice.id,
+      bar,
       beat: relativeBeat % beatsPerBar + 1,
       durationBeats,
-      notes: [...new Set(group.map(note => fitInstrumentRange(note.midi, tracks[first.voice].instrument)))].sort((left, right) => left - right),
+      notes: [...new Set(group.map(note => fitInstrumentRange(note.midi, voice.instrument)))].sort((left, right) => left - right),
       velocity: clamp(Math.max(...group.map(note => note.velocity)), 0.01, 0.42),
       articulation: articulationFor(first),
-      timbre: tracks[first.voice].timbre,
+      timbre: voice.timbre,
     }
   }).sort((left, right) => left.bar - right.bar || left.beat - right.beat || left.trackId.localeCompare(right.trackId))
 
   const totalBars = Math.max(1, Math.ceil(region.durationBeats / beatsPerBar))
-  const controls = (Object.values(tracks) as LinearScoreTrackV2[]).map(track => ({
+  const controls = ensemble.map(track => ({
     trackId: track.id,
     rampBeats: Math.min(4, Math.max(0, (directionRegion?.transitionSeconds ?? 1) / beatSeconds)),
     expression: clamp(track.expression * (0.72 + region.intensity * 0.35), 0, 1),
     brightness: clamp(track.brightness + (region.texture === "dark" ? -0.14 : region.intensity * 0.1), 0, 1),
     vibrato: track.id === "leitmotif" ? clamp(0.05 + region.intensity * 0.2, 0, 1) : track.vibrato,
-    pedal: track.id === "motion" ? true : null,
+    pedal: !undirected && track.id === "motion" ? true : null,
     damper: track.id === "motion" ? 0.68 : null,
     sympatheticCoupling: track.id === "motion" ? 0.42 : null,
   }))
   const safeTitle = region.regionId.replace(/["\r\n]/g, " ").slice(0, 96)
   const source = [
     "TLOQUE_SCORE 2",
-    `title "Music Brain · ${safeTitle}" // renderer=${MUSIC_BRAIN_RENDERER_VERSION} score=${input.version} rule=${input.ruleVersion} knowledge=${input.knowledgeVersion} content=${input.contentMode} book=${input.bookId} chapter=${input.chapterIndex} revision=${input.sourceRevision} region=${fnv1a(region.regionId)}${palette ? ` live=${LIVE_READING_VERSION} palette=${palette}` : ""}`,
+    `title "Music Brain · ${safeTitle}" // renderer=${MUSIC_BRAIN_RENDERER_VERSION} score=${input.version} rule=${input.ruleVersion} knowledge=${input.knowledgeVersion} content=${input.contentMode} book=${input.bookId} chapter=${input.chapterIndex} revision=${input.sourceRevision} region=${fnv1a(region.regionId)}${palette ? ` live=${LIVE_READING_VERSION} palette=${palette}${undirected ? ` arrangement=${READING_PHRASE_RULES}` : ""}` : ""}`,
     `tempo ${region.bpm}`,
     `meter ${region.meter[0]}/${region.meter[1]}`,
     "loop true",
@@ -287,10 +314,10 @@ function renderRegion(
     "humanize 0",
     "quality studio",
     palette ? `module ${ORCHESTRAL_SYNTH_MODULE_ID}` : "module native-auto",
-    ...Object.values(tracks).map(track =>
+    ...ensemble.map(track =>
       `track ${track.id} synth=${track.synth} instrument=${track.instrument} program=${track.program} role=${track.role} gain=${numberToken(track.gain)} pan=${numberToken(track.pan)} attack=${numberToken(track.attack)} release=${numberToken(track.release)} expression=${numberToken(track.expression)} brightness=${numberToken(track.brightness)} vibrato=${numberToken(track.vibrato)} timbre=${track.timbre}`),
     `section ${sectionId} form=custom bars=${totalBars} repeat=1 fade=${Math.min(16, beatsPerBar)} tempo=${region.bpm} rubato=0`,
-    ...Object.values(tracks).flatMap(track => {
+    ...ensemble.flatMap(track => {
       const control = controls.find(candidate => candidate.trackId === track.id)!
       const controlTokens = [
         `expression=${numberToken(control.expression)}`,
