@@ -62,7 +62,7 @@ async function setup() {
       state.privateProfileRequests.push(url.pathname)
       data = { enabled: false, availableCents: 0, heldCents: 0, payouts: [] }
     }
-    else if (url.pathname === "/api/books/mine") data = [work]
+    else if (url.pathname === "/api/books/mine") data = state.ownWorks ?? [work]
     else if (url.pathname === "/api/books/drafts" && method === "POST") {
       state.newDrafts++
       data = { ...work, ...route.request().postDataJSON().data, id:123, status:"draft", revision:1 }
@@ -386,6 +386,22 @@ try {
     await page.waitForURL("**/editor?type=story")
     await page.getByTestId("editor-preview").waitFor()
     assert.equal(await page.getByTestId("editor-split").count(),0)
+    await context.close()
+  })
+
+  await scenario("V20 private library draft opens the editor and preserves the last read", async () => {
+    const { page, context, state } = await setup()
+    state.readWork = { ...work, title: "Mi borrador privado", status: "draft" }
+    state.ownWorks = [state.readWork]
+    await page.goto(origin + "/library?tab=drafts")
+    const cover = page.locator('a[aria-label="Mi borrador privado"]')
+    await cover.waitFor()
+    assert.equal(await cover.getAttribute("href"), "/editor?id=123&status=draft")
+    await cover.tap()
+    await page.waitForURL("**/editor?id=123&status=draft")
+    await page.getByTestId("editor-preview").click()
+    await page.getByTestId("ms-proof").waitFor()
+    assert.equal(await page.evaluate(async()=> (await import("/src/lib/account-context.ts")).accountStorage.getItem("lastReading")), null)
     await context.close()
   })
 

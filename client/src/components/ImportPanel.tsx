@@ -64,8 +64,9 @@ function GutenbergExplorer({ onClose, initialQuery, initialAuthor }: { onClose: 
   const [, navigate] = useLocation()
   const { toast } = useToast()
   const { can } = useAuth()
-  const { settings, t } = useSettings()
-  const isAdmin = can("manageCatalog") && (settings.adminMode ?? true)
+  const { settings, updateSetting, t } = useSettings()
+  const canManageCatalog = can("manageCatalog")
+  const isAdmin = canManageCatalog && (settings.adminMode ?? true)
   const { cfg } = useGenre()
   const copy = gutenbergCopy(settings.language)
   const queryClient = useQueryClient()
@@ -365,6 +366,10 @@ function GutenbergExplorer({ onClose, initialQuery, initialAuthor }: { onClose: 
           </div></details>}
           <p className="text-xs leading-relaxed text-zinc-400">{t("gutenbergRightsNotice")}</p>
           <p className="text-xs leading-relaxed text-zinc-400">{isAdmin ? copy.draftNotice : copy.reviewNotice}</p>
+          {canManageCatalog && !isAdmin && <div className="rounded-xl border border-amber-100/20 bg-amber-100/5 p-3 text-xs text-zinc-300">
+            <p>{t("adminModeSub")}</p>
+            <button type="button" className={button + " mt-2 w-full"} onClick={() => updateSetting("adminMode", true)}>{t("adminModeLabel")}</button>
+          </div>}
           {saveError && <div className="space-y-3 rounded-xl border border-amber-200/20 p-3 text-sm text-amber-100">
             <p role="alert">{saveError.message}</p>
             {existingImport && <button className={button} onClick={() => openExisting(existingImport.id, existingImport.status)}>{copy.existing}</button>}

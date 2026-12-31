@@ -25,9 +25,10 @@ interface BookCardProps {
   publicationYear?: number
   type?:           string
   showAuthor?:     boolean
+  href?:           string
 }
 
-export function BookCard({ id, title, author, authorId, coverUrl, genre, isClassic, type, revision, acquiredEditionId, chapterCount, chapters, showAuthor = true }: BookCardProps) {
+export function BookCard({ id, title, author, authorId, coverUrl, genre, isClassic, type, revision, acquiredEditionId, chapterCount, chapters, showAuthor = true, href }: BookCardProps) {
   const [imgFailed,     setImgFailed]     = useState(false)
   const [readProgress,  setReadProgress]  = useState<number | null>(null)
   const [readingChapter, setReadingChapter] = useState<number | null>(null)
@@ -53,7 +54,7 @@ export function BookCard({ id, title, author, authorId, coverUrl, genre, isClass
         whileTap={settings.reduceMotion ? undefined : { scale: 0.98 }}
         className="group flex flex-col gap-3"
       >
-        <Link href={`/book/${id}`} aria-label={title} className="block rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-200">
+        <Link href={href ?? `/book/${id}`} aria-label={title} className="block rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-200">
         {/* PORTADA */}
         <div
           className="relative aspect-[2/3] w-full rounded-lg overflow-hidden"
@@ -179,7 +180,7 @@ export function BookCard({ id, title, author, authorId, coverUrl, genre, isClass
         {/* TEXTO */}
         <div className="px-0.5 space-y-0.5">
           {readingChapter !== null && <p className="text-xs text-zinc-300">{readProgress === null ? `${t("chapter")} ${readingChapter + 1}` : `${Math.round(readProgress)}%`}</p>}
-          <Link href={`/book/${id}`} tabIndex={-1}>
+          <Link href={href ?? `/book/${id}`} tabIndex={-1}>
           <h3 className="font-display font-bold text-white/90 text-sm leading-snug line-clamp-2 group-hover:text-white transition-colors duration-200">
             {title}
           </h3>

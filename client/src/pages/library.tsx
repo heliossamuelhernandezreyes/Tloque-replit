@@ -410,7 +410,7 @@ export default function Library() {
                 visibleDrafts.length === 0
                   ? <Empty msg={t("noDrafts")} btn={t("startDraft")} onClick={() => setLocation("/editor")} />
                   : <BookGrid books={visibleDrafts} isDraft
-                      onRead={id   => setLocation(`/book/${id}`)}
+                      onRead={id   => setLocation(`/editor?id=${id}&status=draft`)}
                       onEdit={id   => setLocation(`/editor?id=${id}&status=draft`)}
                       onDelete={id => setDeleteConfirm({ id, store: STORAGE_DRAFTS, server: visibleDrafts.find(book => String(book.id) === String(id))?._serverCanonical ? "author" : undefined })}
                       showEdit showDelete />
@@ -612,7 +612,7 @@ function BookItem({ book, onEdit, onDelete, onRead, showEdit, showDelete, isDraf
         onContextMenu={e => { e.preventDefault(); setShowMenu(true) }}
         style={{ cursor: "pointer", WebkitUserSelect: "none", userSelect: "none" }}
       >
-        <BookCard {...book} />
+        <BookCard {...book} href={isDraft ? `/editor?id=${book.id}&status=draft` : undefined} showAuthor={!isDraft} />
       </div>
 
       {/* Badge borrador */}
