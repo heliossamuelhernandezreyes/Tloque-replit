@@ -226,7 +226,7 @@ export default function ReaderAudioMenu({
           <Headphones className="h-4 w-4" />
         </button>
       </DrawerTrigger>
-      <DrawerContent className="max-h-[94dvh] border-white/10 bg-zinc-950 text-zinc-100">
+      <DrawerContent overlayClassName="z-[620]" className="z-[625] max-h-[94dvh] border-white/10 bg-zinc-950 text-zinc-100">
         <div className="mx-auto w-full max-w-lg overflow-y-auto overscroll-contain pb-[max(1rem,env(safe-area-inset-bottom))]">
           <DrawerHeader className="text-left">
             <DrawerTitle className="text-base">{text.title}</DrawerTitle>
@@ -257,6 +257,9 @@ export default function ReaderAudioMenu({
                   </button>
                 ))}
               </div>
+              {onLive && music.state === "playing" && music.cue?.sourceType === "procedural" && (
+                <p role="status" className="mt-2 text-xs text-zinc-300">{text.silence}</p>
+              )}
               {onLive && (music.state === "error" || music.state === "blocked") && <p role="alert" className="mt-2 text-xs text-amber-200">{live[9]}</p>}
             </section>
             {tloqueCue && (
@@ -285,7 +288,7 @@ export default function ReaderAudioMenu({
 
             <div className="mt-3 rounded-xl border border-white/[.07] bg-black/20 p-3">
               <label className="flex items-center gap-2 text-xs uppercase tracking-wider text-zinc-400"><Volume2 className="h-3.5 w-3.5" />{text.volume}<span className="ml-auto">{Math.round(settings.musicVolume * 100)}%</span></label>
-              <input aria-label={text.volume} className="mt-3 min-h-8 w-full" type="range" min={0} max={1} step={0.05} value={settings.musicVolume} onChange={event => updateSetting("musicVolume", Number(event.target.value))} />
+              <input data-vaul-no-drag="" aria-label={text.volume} style={{ accentColor: accent }} className="mt-2 min-h-11 w-full touch-pan-y" type="range" min={0} max={1} step={0.05} value={settings.musicVolume} onChange={event => updateSetting("musicVolume", Number(event.target.value))} />
             </div>
 
             {preference !== "live" && tloqueCue && (
