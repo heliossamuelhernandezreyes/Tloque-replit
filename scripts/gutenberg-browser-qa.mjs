@@ -167,6 +167,8 @@ try {
   console.log("Gutenberg QA: return to a curated draft from the administrator catalogue")
   await page.goto("http://127.0.0.1:4183/library?tab=catalog")
   await page.getByTestId("gb-edit-50").waitFor()
+  await page.getByText("Todavía no hay clásicos publicados.", { exact: true }).waitFor()
+  assert.equal(await page.getByText("No hay clásicos importados aún.", { exact: true }).count(), 0)
   assert.match(await page.getByTestId("gb-edit-50").innerText(), /Quijote · edición revisada/)
   assert.match(await page.getByTestId("gb-edit-50").innerText(), /#2000/)
   await page.getByTestId("gb-edit-50").click()

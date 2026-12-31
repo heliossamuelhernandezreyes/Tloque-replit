@@ -65,6 +65,15 @@ export default function Library() {
     if (tab === "catalog" && isAdminActive) setActiveTab("catalog")
     if (params.get("explore") === "gutenberg") setShowImport(true)
   }, [search, isAdminActive])
+
+  // Closing a panel entered from Pulse must allow the very same link to open it again.
+  // When opening a book, the destination may have changed before this callback.
+  const closeExplorer = () => {
+    setShowImport(false)
+    if (window.location.pathname === "/library" && new URLSearchParams(window.location.search).get("explore") === "gutenberg") {
+      setLocation("/library?tab=" + activeTab, { replace: true })
+    }
+  }
   const [deletingServer, setDeletingServer] = useState(false)
   const [reviewBooks,   setReviewBooks]   = useState<any[]>([])
 
@@ -351,7 +360,7 @@ export default function Library() {
           {tabs.map(tab => (
             <button
               key={tab.key}
-              onClick={() => setActiveTab(tab.key)}
+              onClick={() => { setActiveTab(tab.key); setLocation("/library?tab=" + tab.key, {replace: true}) }}
               aria-pressed={activeTab === tab.key}
               className="relative flex min-h-11 items-center gap-1.5 px-3 sm:px-4 py-2.5 text-xs sm:text-sm transition-colors whitespace-nowrap shrink-0"
               style={{ color: activeTab === tab.key ? "white" : "#a1a1aa" }}
@@ -440,7 +449,7 @@ export default function Library() {
 
                   {/* ── CATÁLOGO DE CLÁSICOS ── */}
                   {serverClassics.length === 0 && reviewBooks.length === 0 ? (
-                    !booksLoading && !booksError && !usingCachedBooks && <Empty
+                    !booksLoading && !booksError && !usingCachedBooks && !hasNextPage && <Empty
                       msg={t("noCatalog")} btn={t("importClassic2")} onClick={() => setShowImport(true)}
                     />
                   ) : (
@@ -540,7 +549,7 @@ export default function Library() {
       </AnimatePresence>
     </Layout>
 
-    <ImportPanel open={showImport} onClose={() => setShowImport(false)} initialQuery={new URLSearchParams(search).get("edition") || ""} />
+    <ImportPanel open={showImport} onClose={closeExplorer} initialQuery={new URLSearchParams(search).get("edition") || ""} />
     </>
   )
 }
