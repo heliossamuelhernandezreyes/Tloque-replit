@@ -16,6 +16,7 @@ type Store = Pick<Storage, "getItem" | "setItem">
 export const MAX_MARKS = 64
 export const startOf = (chapter: number): ReadingPlace => ({ chapter, paragraph: 0, fraction: 0, progress: 0 })
 export const unit = (n: number) => Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0
+export const chapterPercent = (progress: number) => Math.floor(unit(progress) * 100)
 const index = (i: unknown): i is number => Number.isSafeInteger(i) && Number(i) >= 0
 
 export function editionKey(book: ReadingEdition) {

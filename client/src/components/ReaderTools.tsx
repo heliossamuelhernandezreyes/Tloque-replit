@@ -3,7 +3,7 @@ import { Bookmark, List, Search, Trash2, X } from "lucide-react"
 import { useSettings } from "@/context/SettingsContext"
 import type { ReadingControls } from "@/hooks/use-reading-place"
 import { readerAccent, readerCopy } from "@/lib/reader-design"
-import { chapterMatches } from "@shared/reading-place"
+import { chapterMatches, chapterPercent } from "@shared/reading-place"
 import { narrativeParagraphsFor } from "@shared/narrative-reader"
 import AccessibleDialog from "./AccessibleDialog"
 
@@ -55,7 +55,7 @@ function Index({ reader, chapters, chapter, title }: Props) {
       {bookmarks ? (reader.marks.length ? reader.marks.map((mark, i) => (
         <div className="flex items-center gap-2 border-b border-white/10" key={`${mark.chapter}-${mark.paragraph}-${mark.fraction}`}>
           <button className="min-h-11 min-w-0 flex-1 py-4 text-start" data-testid="reader-jump-mark" onClick={() => reader.goTo(mark.chapter, mark)}>
-            <span className="block truncate text-sm text-amber-200">{t("chapter")} {mark.chapter + 1} · {Math.round(mark.progress * 100)}%</span>
+            <span className="block truncate text-sm text-amber-200">{t("chapter")} {mark.chapter + 1} · {chapterPercent(mark.progress)}%</span>
             <span dir="auto" className="mt-1 line-clamp-2 break-words font-serif text-base">{excerpts[i] || chapters[mark.chapter]?.title}</span>
           </button>
           <button className="grid min-h-11 min-w-11 place-items-center" aria-label={copy.remove} onClick={() => reader.remove(mark)}><Trash2 size={17} /></button>

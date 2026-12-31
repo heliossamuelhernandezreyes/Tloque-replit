@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import {
-  chapterMatches, editionKey, estimateMinutes, lastReadingPath, loadMarks, loadPlace, locateParagraph, MAX_MARKS,
+  chapterMatches, chapterPercent, editionKey, estimateMinutes, lastReadingPath, loadMarks, loadPlace, locateParagraph, MAX_MARKS,
   resumeStatus, samePlace, saveMarks, savePlace, startOf,
 } from "../shared/reading-place"
 
@@ -61,6 +61,13 @@ test("posiciones corruptas, cuota agotada y capítulos recortados se manejan sin
   const full = { ...db, setItem() { throw Error("quota") } }
   assert.equal(savePlace(full, key, point), false)
   assert.equal(saveMarks(full, key, [point]), false)
+})
+
+test("el marcador y el pie usan el mismo porcentaje y nunca adelantan el final", () => {
+  assert.equal(chapterPercent(0.578), 57)
+  assert.equal(chapterPercent(0.999), 99)
+  assert.equal(chapterPercent(1), 100)
+  assert.equal(chapterPercent(NaN), 0)
 })
 
 test("la posición se conserva por fracción de párrafo al cambiar de tamaño", () => {

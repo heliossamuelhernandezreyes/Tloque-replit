@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react"
 import { accountStorage as store } from "@/lib/account-context"
 import {
-  editionKey, loadMarks, loadPlace, locateParagraph, MAX_MARKS, samePlace,
+  chapterPercent, editionKey, loadMarks, loadPlace, locateParagraph, MAX_MARKS, samePlace,
   saveMarks, savePlace, startOf, unit, type ReadingEdition, type ReadingPlace,
 } from "@shared/reading-place"
 
@@ -62,7 +62,7 @@ export function useReadingPlace(
       frame = 0
       const ratio = progress()
       if (progressRef.current) progressRef.current.style.width = `${ratio * 100}%`
-      if (percentRef.current) percentRef.current.textContent = `${Math.floor(100 * ratio)}%`
+      if (percentRef.current) percentRef.current.textContent = `${chapterPercent(ratio)}%`
       if (timeRef.current) timeRef.current.textContent = `${Math.ceil(minutes * (1 - ratio))} min`
     }
     const record = () => {
