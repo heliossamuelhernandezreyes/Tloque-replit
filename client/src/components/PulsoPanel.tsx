@@ -1,3 +1,4 @@
+import GutenbergDrafts from "./GutenbergDrafts"
 import { editionShelf } from "@shared/edition-shelf"
 import { useMemo, useState } from "react"
 import { useLocation } from "wouter"
@@ -107,6 +108,7 @@ export default function PulsoPanel({open, onClose}: {open: boolean; onClose: () 
       {pulse.drafts.length > 0 && <section><h3 className="font-serif text-xl">{txt("Seguir escribiendo", "Continue writing")}</h3>
         {pulse.drafts.slice(0, 6).map(b => <button key={b.id} className={row} onClick={() => go("/editor?id="+b.id+"&status=draft")}>
           <PenLine className="shrink-0 text-amber-200" size={18}/><span className="min-w-0 truncate">{b.title || txt("Sin título", "Untitled")}</span></button>)}</section>}
+      <GutenbergDrafts go={go}/>
     </div>}
     {tab === "discover" && <div className="space-y-4">
       <button className={action + " w-full text-amber-100"} data-testid="pulse-gutenberg" onClick={() => go("/library?explore=gutenberg")}><LibraryBig size={18}/>Project Gutenberg</button>

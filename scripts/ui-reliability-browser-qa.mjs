@@ -381,6 +381,7 @@ try {
     await page.getByRole("button",{name:"Volver a la sinopsis"}).click()
     await pulse()
     await page.getByTestId("pulse-write").click()
+    assert.equal(await page.getByTestId("gb-drafts").count(),0, "no admin Gutenberg controls on an author account")
     await page.getByRole("button",{name:"Nuevo cuento",exact:true}).click()
     await page.waitForURL("**/editor?type=story")
     await page.getByTestId("editor-preview").waitFor()

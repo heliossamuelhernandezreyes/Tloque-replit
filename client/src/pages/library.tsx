@@ -1,3 +1,4 @@
+import GutenbergDrafts from "@/components/GutenbergDrafts"
 import { authorPath } from "@shared/author-path"
 import QueryNotice from "@/components/QueryNotice"
 import { accountStorage as localStorage, accountFetch as fetch } from "@/lib/account-context"
@@ -61,8 +62,9 @@ export default function Library() {
     const params = new URLSearchParams(search)
     const tab = params.get("tab")
     if (tab === "drafts" || tab === "saved" || tab === "published") setActiveTab(tab)
+    if (tab === "catalog" && isAdminActive) setActiveTab("catalog")
     if (params.get("explore") === "gutenberg") setShowImport(true)
-  }, [search])
+  }, [search, isAdminActive])
   const [deletingServer, setDeletingServer] = useState(false)
   const [reviewBooks,   setReviewBooks]   = useState<any[]>([])
 
@@ -418,6 +420,7 @@ export default function Library() {
                 <div className="space-y-6">
                   <QueryNotice loading={booksLoading} error={booksError} cached={usingCachedBooks} onRetry={() => { void refetchBooks() }} />
 
+                  <GutenbergDrafts go={setLocation}/>
                   {/* ── EN REVISIÓN — libros ocultos del catálogo público ── */}
                   {reviewBooks.length > 0 && (
                     <div className="space-y-3">

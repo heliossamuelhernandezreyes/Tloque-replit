@@ -671,6 +671,17 @@ export async function registerRoutes(
   app.get("/api/admin/books/all", requireAdmin, async (req, res) => {
     try {
       const before = Number(req.query.before)
+      if (req.query.status === "gutenberg-drafts") {
+        res.setHeader("Cache-Control", "private, no-store")
+        const queue = await db.select({ id: books.id, title: books.title, author: books.author, status: books.status,
+          gutenbergId: books.gutenbergId }).from(books).where(and(
+            eq(books.status, "draft"), eq(books.isClassic, true), eq(books.rightsHold, false),
+            sql`${books.authorId} is null and ${books.gutenbergId} > 0 and ${books.sourceMetadata}->>'provider'='gutenberg'`,
+            Number.isSafeInteger(before) && before > 0 ? sql`${books.id} < ${before}` : undefined
+          )).orderBy(desc(books.id)).limit(13)
+        if (queue.length > 12) res.setHeader("X-Next-Cursor", String(queue[11].id))
+        return res.json(queue.slice(0, 12))
+      }
       const { content: _content, chapters: _chapters, ...columns } = getTableColumns(books)
       const all = await db.select({ ...columns, chapterCount: sql<number>`jsonb_array_length(${books.chapters})` }).from(books)
         .where(and(Number.isSafeInteger(before) && before > 0 ? sql`${books.id} < ${before}` : undefined,
